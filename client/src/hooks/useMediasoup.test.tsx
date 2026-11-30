@@ -847,6 +847,43 @@ describe('useMediasoup', () => {
       expect(result.current.localStream!.getVideoTracks()).toEqual([processed]);
     });
 
+    /** Holds the receive-transport reply open: setup pauses after the send transport exists. */
+    function holdRecvTransport() {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      H.request.mockImplementation(async (event: string, data: any) => {
+        if (event === 'sfu-create-transport' && data.direction === 'recv') await gate;
+        return defaultResponder(event, data);
+      });
+      return { release };
+    }
+
+    it('publishes the camera once when the saved effect is ready mid-setup', async () => {
+      const recv = holdRecvTransport();
+      const { result } = mount({ startAudioOn: true, startVideoOn: true, videoEffectPending: true });
+      await waitFor(() => expect(H.sendTransports).toHaveLength(1));
+      const { effect, processed } = fakeEffect();
+
+      await act(async () => { await result.current.setVideoEffect(effect); });
+      await act(async () => { recv.release(); });
+      await waitForSetup();
+
+      expect(producedVideo().map((p: any) => p.track)).toEqual([processed]);
+    });
+
+    it('publishes the camera once when it is turned on mid-setup', async () => {
+      const recv = holdRecvTransport();
+      const { result } = mount({ startAudioOn: true, startVideoOn: false });
+      await waitFor(() => expect(H.sendTransports).toHaveLength(1));
+
+      await act(async () => { await result.current.toggleVideo(); });
+      await act(async () => { recv.release(); });
+      await waitForSetup();
+
+      expect(producedVideo()).toHaveLength(1);
+      expect(result.current.localVideoOn).toBe(true);
+    });
+
     it('keeps the camera off (no raw fallback) when the saved effect fails to load', async () => {
       const { result } = mount({ startAudioOn: true, startVideoOn: true, videoEffectPending: true });
       await waitForSetup();

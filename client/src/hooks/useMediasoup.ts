@@ -249,6 +249,39 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
     rawVideoRef.current = null;
   }, []);
 
+  // The one path that publishes the camera. Calls run one after another, so a
+  // camera turned on while setup is still signaling and setup's own camera
+  // step can never both create a producer: the later call reuses the first.
+  const cameraPublishRef = useRef<Promise<unknown>>(Promise.resolve());
+  const publishCamera = useCallback((track: MediaStreamTrack) => {
+    const publish = async (): Promise<Producer | undefined> => {
+      const existing = producersRef.current.get('video');
+      if (existing && !existing.closed) {
+        await existing.replaceTrack({ track });
+        return existing;
+      }
+      const sendTransport = sendTransportRef.current;
+      if (!sendTransport || !deviceRef.current?.canProduce('video')) return undefined;
+      const producer = await sendTransport.produce({
+        track,
+        encodings: CAM_VIDEO_ENCODINGS,
+        codecOptions: CAM_VIDEO_CODEC_OPTIONS,
+        appData: { source: 'camera', mediaTag: 'video' },
+        // Background effects swap raw/processed tracks via replaceTrack;
+        // we own camera track lifetimes, so mediasoup must not stop them.
+        stopTracks: false,
+      });
+      producersRef.current.set('video', producer);
+      producer.on('transportclose', () => {
+        if (producersRef.current.get('video') === producer) producersRef.current.delete('video');
+      });
+      return producer;
+    };
+    const run = cameraPublishRef.current.then(publish, publish);
+    cameraPublishRef.current = run.catch(() => {});
+    return run;
+  }, []);
+
   /** Capture the camera and publish it (through the active effect, if any). */
   const startCamera = useCallback(async () => {
     const localStream = localStreamRef.current;
@@ -273,26 +306,8 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       }
       track = outgoingVideo(raw);
 
-      let producer = producersRef.current.get('video');
-      if (producer) {
-        await producer.replaceTrack({ track });
-        producer.resume();
-      } else {
-        const sendTransport = sendTransportRef.current;
-        if (sendTransport && deviceRef.current?.canProduce('video')) {
-          producer = await sendTransport.produce({
-            track,
-            encodings: CAM_VIDEO_ENCODINGS,
-            codecOptions: CAM_VIDEO_CODEC_OPTIONS,
-            appData: { source: 'camera', mediaTag: 'video' },
-            // Background effects swap raw/processed tracks via replaceTrack;
-            // we own camera track lifetimes, so mediasoup must not stop them.
-            stopTracks: false,
-          });
-          producersRef.current.set('video', producer);
-          producer.on('transportclose', () => producersRef.current.delete('video'));
-        }
-      }
+      const producer = await publishCamera(track);
+      producer?.resume();
 
       localStream.getVideoTracks().forEach((oldTrack) => {
         localStream.removeTrack(oldTrack);
@@ -319,7 +334,7 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       setHasCamera(false);
       if (import.meta.env.DEV) console.warn('[sfu] camera still unavailable:', errorName(err));
     }
-  }, [outgoingVideo, releaseCamera]);
+  }, [outgoingVideo, releaseCamera, publishCamera]);
 
   const setVideoEffect = useCallback(async (effect: VideoEffect | null) => {
     const wasHeld = effectHoldRef.current;
@@ -854,21 +869,18 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
         appLogger.info('audio producer created', { producerId: p.id, audioOn: desiredAudioOnRef.current });
         logSfuStage('audio-producer-created', { producerId: p.id, audioOn: desiredAudioOnRef.current });
       }
+      // The camera may already be published if it came on while setup was
+      // signaling; publishCamera then reuses that producer.
       const videoTrack = stream?.getVideoTracks()[0];
       if (videoTrack && device.canProduce('video')) {
         logSfuStage('video-producer-started');
-        const p = await sendTransport.produce({
-          track: videoTrack,
-          encodings: CAM_VIDEO_ENCODINGS,
-          codecOptions: CAM_VIDEO_CODEC_OPTIONS,
-          appData: { source: 'camera', mediaTag: 'video' },
-          stopTracks: false,
-        });
-        producers.set('video', p);
-        p.on('transportclose', () => producers.delete('video'));
-        if (!desiredVideoOnRef.current) { p.pause(); await request('sfu-pause-producer', { producerId: p.id }); }
-        setLocalVideoOn(desiredVideoOnRef.current);
-        logSfuStage('video-producer-created', { producerId: p.id, videoOn: desiredVideoOnRef.current });
+        const p = await publishCamera(videoTrack);
+        if (cancelled) return;
+        if (p) {
+          if (!desiredVideoOnRef.current) { p.pause(); await request('sfu-pause-producer', { producerId: p.id }); }
+          setLocalVideoOn(desiredVideoOnRef.current);
+          logSfuStage('video-producer-created', { producerId: p.id, videoOn: desiredVideoOnRef.current });
+        }
       }
       if (cancelled) return;
 
@@ -1154,7 +1166,7 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       setIsScreenSharing(false);
       setLocalScreenStream(null);
     };
-  }, [roomId, logSfuStage, outgoingVideo, releaseCamera]);
+  }, [roomId, logSfuStage, outgoingVideo, releaseCamera, publishCamera]);
 
   // Dev-only WebRTC diagnostics: poll each consumer's inbound-rtp stats so the
   // overlay can show packet loss, jitter, bitrate and FEC — the concrete signal
