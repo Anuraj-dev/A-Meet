@@ -9,6 +9,7 @@ import type { TypographyProps } from '@mui/material';
 import {
   ContentCopy as ContentCopyIcon,
   Keyboard as KeyboardIcon,
+  Draw as WhiteboardIcon,
   NavigateBefore as NavigateBeforeIcon,
   NavigateNext as NavigateNextIcon,
   PeopleAlt as PeopleAltIcon,
@@ -28,6 +29,8 @@ import { useScreenShare } from '../hooks/useScreenShare';
 import { useCallShortcuts } from '../hooks/useCallShortcuts';
 import { useCollab } from '../hooks/useCollab';
 import ActivitiesPanel from '../components/ActivitiesPanel';
+import { useWhiteboard } from '../hooks/useWhiteboard';
+import WhiteboardBoard from '../components/WhiteboardBoard';
 import ShortcutsDialog from '../components/ShortcutsDialog';
 import VideoTile from '../components/VideoTile';
 import RemoteAudio from '../components/RemoteAudio';
@@ -156,6 +159,21 @@ export default function RoomPage() {
   const collab = useCollab(socket);
   const { markSeen: markActivitiesSeen } = collab;
   useEffect(() => { if (showActivities) markActivitiesSeen(); }, [showActivities, markActivitiesSeen, collab.unseen]);
+
+  // Shared whiteboard. Anyone can start it; each viewer may hide it locally.
+  const {
+    state: wbState, strokes: wbStrokes, version: wbVersion,
+    draw: wbDraw, undo: wbUndo, open: wbOpen, close: wbClose, clear: wbClear,
+  } = useWhiteboard(socket, user?.id);
+  const [wbHidden, setWbHidden] = useState(false);
+  const wbOpenerId = wbState.active ? wbState.openedBy?.id ?? null : null;
+  const [prevWbOpener, setPrevWbOpener] = useState<string | null>(null);
+  if (prevWbOpener !== wbOpenerId) {
+    // A (re)started board surfaces for everyone again.
+    setPrevWbOpener(wbOpenerId);
+    if (wbOpenerId) setWbHidden(false);
+  }
+  const showWhiteboard = wbState.active && !wbHidden;
 
   // Reaction feature (per-tile + floating stream + sound) lives in its own hook.
   const { activeReactions, floatingReactions, sendReaction } = useReactions({
@@ -610,7 +628,22 @@ export default function RoomPage() {
     onShowHelp: () => setShortcutsOpen(true),
   });
 
+  const reportWb = (error: string | null) => {
+    if (error) pushNote({ kind: 'event', variant: 'info', text: error });
+    return error;
+  };
+  const handleWhiteboardItem = async () => {
+    if (!wbState.active) { reportWb(await wbOpen()); return; }
+    setWbHidden((h) => !h);
+  };
+
   const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
+    {
+      key: 'whiteboard',
+      label: !wbState.active ? 'Start a whiteboard' : showWhiteboard ? 'Hide whiteboard' : 'Show whiteboard',
+      icon: <WhiteboardIcon fontSize="small" />,
+      onClick: () => { void handleWhiteboardItem(); },
+    },
     { key: 'shortcuts', label: 'Keyboard shortcuts', icon: <KeyboardIcon fontSize="small" />, onClick: () => setShortcutsOpen(true) },
   ];
 
@@ -902,39 +935,67 @@ export default function RoomPage() {
           </Box>
         </Box>
 
-        {/* Camera rail — right column on desktop, top strip on mobile */}
-        <Box
-          sx={{
-            display: 'flex',
-            gap: 1,
-            p: 1,
-            flexShrink: 0,
-            order: { xs: -1, sm: 0 },
-            width: { xs: '100%', sm: 184 },
-            height: { xs: 92, sm: 'auto' },
-            flexDirection: { xs: 'row', sm: 'column' },
-            overflowX: { xs: 'auto', sm: 'visible' },
-            overflowY: { xs: 'visible', sm: 'auto' },
-            pt: { xs: 0, sm: 7 }, // clear the top overlay on desktop (M7.7)
-            pb: { sm: 13 },       // clear the floating control bar on desktop
-          }}
-        >
-          {tiles.map(({ key, audioStream: tileAudioStream, ...t }) => (
-            <Box
-              key={key}
-              sx={{
-                flexShrink: 0,
-                width: { xs: 140, sm: '100%' },
-                height: { xs: '100%', sm: 'auto' },
-                aspectRatio: { sm: '16/9' },
-                borderRadius: '16px',
-                overflow: 'hidden',
-              }}
-            >
-              <VideoTile {...t} audioStream={tileAudioStream} />
-            </Box>
-          ))}
+        {renderCameraRail(tiles)}
+      </Box>
+    );
+  }
+
+  function renderCameraRail(tiles: CameraTile[]) {
+    return (
+      <Box
+        sx={{
+          display: 'flex',
+          gap: 1,
+          p: 1,
+          flexShrink: 0,
+          order: { xs: -1, sm: 0 },
+          width: { xs: '100%', sm: 184 },
+          height: { xs: 92, sm: 'auto' },
+          flexDirection: { xs: 'row', sm: 'column' },
+          overflowX: { xs: 'auto', sm: 'visible' },
+          overflowY: { xs: 'visible', sm: 'auto' },
+          pt: { xs: 0, sm: 7 }, // clear the top overlay on desktop (M7.7)
+          pb: { sm: 13 },       // clear the floating control bar on desktop
+        }}
+      >
+        {tiles.map(({ key, audioStream: tileAudioStream, ...t }) => (
+          <Box
+            key={key}
+            sx={{
+              flexShrink: 0,
+              width: { xs: 140, sm: '100%' },
+              height: { xs: '100%', sm: 'auto' },
+              aspectRatio: { sm: '16/9' },
+              borderRadius: '16px',
+              overflow: 'hidden',
+            }}
+          >
+            <VideoTile {...t} audioStream={tileAudioStream} />
+          </Box>
+        ))}
+      </Box>
+    );
+  }
+
+  function renderWhiteboardLayout() {
+    const tiles = cameraTiles();
+    const canManage = isHost || wbState.openedBy?.id === user?.id;
+    return (
+      <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: { xs: 'column', sm: 'row' } }}>
+        <Box sx={{ flex: 1, position: 'relative', minWidth: 0, minHeight: 0 }}>
+          <WhiteboardBoard
+            strokes={wbStrokes}
+            version={wbVersion}
+            canManage={canManage}
+            openedByName={wbState.openedBy?.name}
+            onDraw={wbDraw}
+            onUndo={wbUndo}
+            onClear={wbClear}
+            onCloseForEveryone={wbClose}
+            onHide={() => setWbHidden(true)}
+          />
         </Box>
+        {renderCameraRail(tiles)}
       </Box>
     );
   }
@@ -1201,7 +1262,8 @@ export default function RoomPage() {
 
   // Map the derived stage descriptor (from useRoomLayout) to a rendered layout.
   let stage: React.ReactNode;
-  switch (stageLayout.kind) {
+  if (showWhiteboard) stage = renderWhiteboardLayout();
+  else switch (stageLayout.kind) {
     case 'presentation': stage = renderPresentationLayout(); break;
     case 'focus': stage = renderFocusLayout(stageLayout.focusKey, { showRail: stageLayout.showRail }); break;
     case 'alone': stage = renderAloneLayout(); break;

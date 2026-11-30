@@ -11,6 +11,9 @@ import {
   askQuestion, clearQuestions, deleteQuestion, listQuestions, questionForUser,
   setAnswered, setPinned, toggleUpvote, type Question,
 } from './qa-manager.js';
+import {
+  appendStroke, clearBoard, closeBoard, getBoard, openBoard, resetBoard, undoLast,
+} from './whiteboard-manager.js';
 
 // Polls and audience Q&A. Every broadcast is tailored per recipient socket
 // (myVote / upvotedByMe / mine), so private state never leaks to peers.
@@ -43,17 +46,19 @@ function fanOutQuestion(io: IoLike, roomId: string, q: Question) {
 export function emitCollabSnapshot(socket: Pick<Socket, 'emit' | 'user'>, roomId: string) {
   socket.emit('poll-snapshot', listPolls(roomId).map((p) => pollForUser(p, socket.user.id)));
   socket.emit('qa-snapshot', listQuestions(roomId).map((q) => questionForUser(q, socket.user.id)));
+  socket.emit('wb-snapshot', getBoard(roomId));
 }
 
 export function clearCollabState(roomId: string) {
   clearPolls(roomId);
   clearQuestions(roomId);
+  resetBoard(roomId);
 }
 
 export function registerCollabHandlers(io: IoLike, socket: Socket) {
   // Wrap: resolve room, rate-limit on the human-paced `chat` bucket, normalize ack.
-  const on = (event: string, fn: (roomId: string, payload: unknown, ack: Ack) => unknown) => {
-    socket.on(event, socketRateLimiter.guard(socket, 'chat', event, (...args: unknown[]) => {
+  const on = (event: string, fn: (roomId: string, payload: unknown, ack: Ack) => unknown, bucket = 'chat') => {
+    socket.on(event, socketRateLimiter.guard(socket, bucket, event, (...args: unknown[]) => {
       const maybeAck = args.at(-1);
       const ack: Ack = typeof maybeAck === 'function' ? maybeAck as Ack : () => {};
       const roomId = getUserRoom(socket.id);
@@ -113,6 +118,40 @@ export function registerCollabHandlers(io: IoLike, socket: Socket) {
     const result = deleteQuestion(roomId, socket.user, id, await isAdmin(roomId, socket.user.id));
     if ('error' in result) return ack(result);
     io.to(roomId).emit('qa-removed', { id: id as string });
+    return ack({ ok: true });
+  });
+
+  // ---- Whiteboard ----
+  const canManageBoard = async (roomId: string) =>
+    getBoard(roomId).state.openedBy?.id === socket.user.id || isAdmin(roomId, socket.user.id);
+
+  on('wb-open', (roomId, _payload, ack) => {
+    io.to(roomId).emit('wb-state', openBoard(roomId, socket.user));
+    return ack({ ok: true });
+  });
+
+  on('wb-close', async (roomId, _payload, ack) => {
+    if (!(await canManageBoard(roomId))) return ack({ error: 'Only whoever opened the whiteboard or the meeting admin can close it for everyone' });
+    io.to(roomId).emit('wb-state', closeBoard(roomId));
+    return ack({ ok: true });
+  });
+
+  // High-frequency (~20/s while drawing): signaling bucket, no ack, relay to peers only.
+  on('wb-draw', (roomId, payload) => {
+    const result = appendStroke(roomId, socket.user, payload);
+    if (result.chunk) socket.to(roomId).emit('wb-draw', result.chunk);
+  }, 'signaling');
+
+  on('wb-undo', (roomId, _payload, ack) => {
+    const ids = undoLast(roomId, socket.user);
+    if (ids.length) io.to(roomId).emit('wb-remove', { ids });
+    return ack({ ok: true });
+  });
+
+  on('wb-clear', async (roomId, _payload, ack) => {
+    if (!(await canManageBoard(roomId))) return ack({ error: 'Only whoever opened the whiteboard or the meeting admin can clear it' });
+    clearBoard(roomId);
+    io.to(roomId).emit('wb-clear', { by: socket.user.name });
     return ack({ ok: true });
   });
 }

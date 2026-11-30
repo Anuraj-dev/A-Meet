@@ -28,10 +28,12 @@ function makeIo() {
 
 function makeSocket(user, id) {
   const handlers = {};
+  const peerEmits = [];
   return {
-    id, user, handlers,
+    id, user, handlers, peerEmits,
     on: vi.fn((event, cb) => { handlers[event] = cb; }),
     emit: vi.fn(),
+    to: vi.fn((target) => ({ emit: (event, payload) => peerEmits.push({ target, event, payload }) })),
   };
 }
 
@@ -132,5 +134,55 @@ describe('snapshots', () => {
     expect(polls[0].myVote).toBe(poll.options[0].id);
     const [questions] = bobSock.emit.mock.calls.find(([e]) => e === 'qa-snapshot').slice(1);
     expect(questions[0].mine).toBe(true);
+  });
+});
+
+describe('whiteboard over sockets', () => {
+  const stroke = { id: 'st-1', color: '#000000', width: 3, tool: 'pen', points: [0.1, 0.1, 0.2, 0.2] };
+
+  it('anyone opens the board; state goes to the whole room', async () => {
+    const ack = await call(bobSock, 'wb-open', {});
+    expect(ack.ok).toBe(true);
+    expect(sentTo(ROOM, 'wb-state')).toEqual([{ active: true, openedBy: { id: 'u-bob', name: 'Bob' } }]);
+  });
+
+  it('only the opener or admin closes it for everyone', async () => {
+    await call(aliceSock, 'wb-open', {});
+    expect((await call(bobSock, 'wb-close', {})).error).toMatch(/admin|opened/i);
+    expect((await call(aliceSock, 'wb-close', {})).ok).toBe(true);
+  });
+
+  it('relays drawn chunks to peers (not back to the sender) with the author stamped', () => {
+    bobSock.handlers['wb-draw'](stroke);
+    expect(bobSock.peerEmits).toEqual([{
+      target: ROOM, event: 'wb-draw', payload: { ...stroke, authorId: 'u-bob' },
+    }]);
+  });
+
+  it('drops malformed chunks silently', () => {
+    bobSock.handlers['wb-draw']({ ...stroke, color: 'nope' });
+    expect(bobSock.peerEmits).toEqual([]);
+  });
+
+  it('undo broadcasts the removed stroke id', async () => {
+    bobSock.handlers['wb-draw'](stroke);
+    await call(bobSock, 'wb-undo', {});
+    expect(sentTo(ROOM, 'wb-remove')).toEqual([{ ids: ['st-1'] }]);
+  });
+
+  it('clear is limited to the opener or admin', async () => {
+    await call(bobSock, 'wb-open', {});
+    bobSock.handlers['wb-draw'](stroke);
+    expect((await call(bobSock, 'wb-clear', {})).ok).toBe(true);
+    expect(sentTo(ROOM, 'wb-clear')).toEqual([{ by: 'Bob' }]);
+  });
+
+  it('a joiner gets the current board in the snapshot', async () => {
+    await call(aliceSock, 'wb-open', {});
+    bobSock.handlers['wb-draw'](stroke);
+    emitCollabSnapshot(aliceSock, ROOM);
+    const [payload] = aliceSock.emit.mock.calls.find(([e]) => e === 'wb-snapshot').slice(1);
+    expect(payload.state.active).toBe(true);
+    expect(payload.strokes.map((x) => x.id)).toEqual(['st-1']);
   });
 });

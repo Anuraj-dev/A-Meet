@@ -58,7 +58,7 @@ export interface QuestionDto {
 
 export type QuestionAck = SocketAck<{ ok: true; question: QuestionDto }>;
 
-export interface CollabServerToClientEvents {
+export interface CollabServerToClientEvents extends WbServerToClientEvents {
   'poll-snapshot': (polls: PollDto[]) => void;
   'poll-update': (poll: PollDto) => void;
   'qa-snapshot': (questions: QuestionDto[]) => void;
@@ -66,7 +66,7 @@ export interface CollabServerToClientEvents {
   'qa-removed': (payload: { id: string }) => void;
 }
 
-export interface CollabClientToServerEvents {
+export interface CollabClientToServerEvents extends WbClientToServerEvents {
   'poll-create': (payload: PollCreatePayload, callback: (response: PollAck) => void) => void;
   'poll-vote': (payload: { pollId: string; optionId: string }, callback: (response: PollAck) => void) => void;
   'poll-close': (payload: { pollId: string }, callback: (response: PollAck) => void) => void;
@@ -75,4 +75,52 @@ export interface CollabClientToServerEvents {
   'qa-answer': (payload: { id: string; answered: boolean }, callback: (response: QuestionAck) => void) => void;
   'qa-pin': (payload: { id: string; pinned: boolean }, callback: (response: QuestionAck) => void) => void;
   'qa-delete': (payload: { id: string }, callback: (response: SocketAck<{ ok: true }>) => void) => void;
+}
+
+// ---- Whiteboard ----------------------------------------------------------
+// The board is a fixed 16:9 surface; points are normalized to [0,1] on both
+// axes and sent as a flat [x0, y0, x1, y1, ...] array so payloads stay small.
+
+export const WB_LIMITS = {
+  maxPointsPerChunk: 256,
+  maxPointsPerStroke: 4000,
+  maxStrokes: 4000,
+  minWidth: 1,
+  maxWidth: 48,
+} as const;
+
+export type WbTool = 'pen' | 'highlighter' | 'eraser';
+
+export interface WbStrokeChunk {
+  /** Client-generated stroke id; later chunks with the same id extend it. */
+  id: string;
+  color: string;
+  width: number;
+  tool: WbTool;
+  points: number[];
+}
+
+export interface WbStroke extends WbStrokeChunk {
+  authorId: string;
+}
+
+export interface WbState {
+  active: boolean;
+  openedBy: { id: string; name: string } | null;
+}
+
+export interface WbServerToClientEvents {
+  'wb-snapshot': (payload: { state: WbState; strokes: WbStroke[] }) => void;
+  'wb-state': (state: WbState) => void;
+  'wb-draw': (chunk: WbStroke) => void;
+  'wb-remove': (payload: { ids: string[] }) => void;
+  'wb-clear': (payload: { by: string }) => void;
+}
+
+export interface WbClientToServerEvents {
+  'wb-open': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true }>) => void) => void;
+  'wb-close': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true }>) => void) => void;
+  'wb-draw': (chunk: WbStrokeChunk) => void;
+  'wb-undo': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true }>) => void) => void;
+  'wb-clear': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true }>) => void) => void;
 }
