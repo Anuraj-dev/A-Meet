@@ -15,15 +15,19 @@
 // just-in-time and close() it once the last cue has finished ringing.
 //
 // Preferences (localStorage): "ameet:sfx" on/off (default on) and
-// "ameet:sfxvol" volume 0..1 (default 0.8, perceptual taper).
+// "ameet:sfxvol" volume 0..1 (default 0.8, perceptual taper), and
+// "ameet:sfxcat" per-category on/off (people / chat / social, default all on).
+// When a sound plays and how loud is decided by ./sound-policy.
 
 import { SOUND_NAMES, renderCue, type RenderedCue, type SoundName } from './sound-engine';
+import { categoryOf, focusGain, type FocusState, type SoundCategory } from './sound-policy';
 
 export { SOUND_NAMES };
-export type { SoundName };
+export type { SoundName, SoundCategory };
 
 const STORAGE_KEY = 'ameet:sfx';
 const VOLUME_KEY = 'ameet:sfxvol';
+const CATEGORY_KEY = 'ameet:sfxcat';
 const DEFAULT_VOLUME = 0.8;
 /** Close the context this long after the last cue starts (longest cue is ~1.5s). */
 const IDLE_CLOSE_MS = 3000;
@@ -44,6 +48,8 @@ const isSoundName = (name: string): name is SoundName => (SOUND_NAMES as readonl
 let ctx: AudioContext | null = null;
 let enabled = readEnabled();
 let volume = readVolume();
+let offCategories = readOffCategories();
+let focus: FocusState = { presenting: false, speaking: false };
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let warming = false;
 const cache = new Map<string, RenderedCue>();
@@ -61,6 +67,15 @@ function readVolume(): number {
     return Number.isFinite(v) ? clamp01(v) : DEFAULT_VOLUME;
   } catch {
     return DEFAULT_VOLUME;
+  }
+}
+
+function readOffCategories(): Set<SoundCategory> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CATEGORY_KEY) ?? '[]');
+    return new Set(Array.isArray(raw) ? raw : []);
+  } catch {
+    return new Set();
   }
 }
 
@@ -127,13 +142,26 @@ function scheduleIdleClose(): void {
   }, IDLE_CLOSE_MS);
 }
 
-/** Play a named cue. No-op when sounds are off, muted to 0, or audio is unsupported. */
+/** Play a named cue. No-op when sounds (or its category) are off, muted, or audio is unsupported. */
 export function playSound(name: SoundName): void {
-  if (!enabled || volume <= 0 || !audioSupported() || !isSoundName(name)) return;
+  if (!enabled || !isSoundName(name)) return;
+  const category = categoryOf(name);
+  if (category && offCategories.has(category)) return;
   const now = Date.now();
   const last = lastPlayed.get(name);
   if (last !== undefined && now - last < DEBOUNCE_MS) return;
   lastPlayed.set(name, now);
+  start(name, focusGain(name, focus));
+}
+
+/** Play a cue on demand from Settings: ignores category switches and focus. */
+export function previewSound(name: SoundName): void {
+  if (!isSoundName(name)) return;
+  start(name, 1);
+}
+
+function start(name: SoundName, extraGain: number): void {
+  if (volume <= 0 || !audioSupported()) return;
   try {
     const c = getCtx();
     if (!c) return;
@@ -145,7 +173,7 @@ export function playSound(name: SoundName): void {
     const src = c.createBufferSource();
     src.buffer = buffer;
     const gain = c.createGain();
-    gain.gain.value = volume * volume;
+    gain.gain.value = volume * volume * extraGain;
     src.connect(gain);
     gain.connect(c.destination);
     src.addEventListener?.('ended', () => { src.disconnect(); gain.disconnect(); }, { once: true });
@@ -155,6 +183,22 @@ export function playSound(name: SoundName): void {
   } catch {
     /* audio not available — ignore */
   }
+}
+
+/** Tell the player what you're doing, so it can soften distractions. */
+export function setFocus(next: FocusState): void {
+  focus = { ...next };
+}
+
+export function isCategoryEnabled(category: SoundCategory): boolean {
+  return !offCategories.has(category);
+}
+
+export function setCategoryEnabled(category: SoundCategory, on: boolean): boolean {
+  offCategories = new Set(offCategories);
+  if (on) offCategories.delete(category); else offCategories.add(category);
+  try { localStorage.setItem(CATEGORY_KEY, JSON.stringify([...offCategories])); } catch { /* storage blocked */ }
+  return on;
 }
 
 export function isSoundEnabled(): boolean {

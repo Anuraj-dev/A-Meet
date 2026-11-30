@@ -34,6 +34,10 @@
   limiter at -1.5 dBFS, all in D major pentatonic. `sounds.ts` only plays: renders on first
   use, caches, pre-renders the rest in idle time, rotates 3 takes for message/reaction,
   drops repeats within 120 ms, volume slider in Settings (`ameet:sfxvol`, squared taper).
+  `sound-policy.ts` decides when: join/leave chime once per 2 s burst and not at all above
+  10 people; chat/reaction sounds drop to 35% while you present or speak (`setFocus` from
+  RoomPage); per-category switches people/chat/social (`ameet:sfxcat`) with preview buttons
+  in Settings. Knock and your own controls follow only the main switch.
   Gotcha: keep the AudioContext closing ~3s after the last cue (an always-open context
   crackles with WebRTC on Linux/PipeWire). `SOUND_WAV_DIR=dir npx vitest run
   src/services/sound-engine.test.ts` writes WAV previews; `e2e/tests/sound-design.spec.js`

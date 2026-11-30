@@ -156,4 +156,40 @@ describe('sounds — playback', () => {
     expect(sounds.toggleSound()).toBe(false);
     expect(sounds.toggleSound()).toBe(true);
   });
+
+  it('lets people silence one kind of sound without muting everything', async () => {
+    let { sounds } = await load();
+    expect(sounds.isCategoryEnabled('chat')).toBe(true);
+    sounds.setCategoryEnabled('chat', false);
+    sounds.playSound('message');
+    expect(played).toHaveLength(0);
+    sounds.playSound('join');
+    sounds.playSound('knock');
+    expect(played).toHaveLength(2);
+
+    ({ sounds } = await load());
+    expect(sounds.isCategoryEnabled('chat')).toBe(false);
+    expect(sounds.isCategoryEnabled('people')).toBe(true);
+  });
+
+  it('softens chat and reactions while you present or speak, but never the knock', async () => {
+    const { sounds } = await load();
+    sounds.setSoundVolume(1);
+    sounds.setFocus({ presenting: true, speaking: false });
+    sounds.playSound('message');
+    sounds.playSound('knock');
+    expect(played[0].gain).toBeCloseTo(0.35, 5);
+    expect(played[1].gain).toBeCloseTo(1, 5);
+    sounds.setFocus({ presenting: false, speaking: false });
+    vi.advanceTimersByTime(300);
+    sounds.playSound('message');
+    expect(played[2].gain).toBeCloseTo(1, 5);
+  });
+
+  it('previews a sound even when its category is off', async () => {
+    const { sounds } = await load();
+    sounds.setCategoryEnabled('people', false);
+    sounds.previewSound('join');
+    expect(played).toHaveLength(1);
+  });
 });

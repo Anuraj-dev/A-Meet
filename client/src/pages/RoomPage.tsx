@@ -95,7 +95,11 @@ import type {
   TranscriptEntry,
   TranscriptState,
 } from '@a-meet/contracts';
-import { playSound, isSoundEnabled, toggleSound, getSoundVolume, setSoundVolume } from '../services/sounds';
+import {
+  playSound, previewSound, isSoundEnabled, toggleSound, getSoundVolume, setSoundVolume,
+  isCategoryEnabled, setCategoryEnabled, setFocus,
+} from '../services/sounds';
+import { SOUND_CATEGORIES, createPresenceChimer, type SoundCategory } from '../services/sound-policy';
 import { appLogger } from '../utils/logger';
 import { downloadTranscript, mergeTranscriptEntries } from '../utils/transcript';
 
@@ -222,6 +226,9 @@ export default function RoomPage() {
   const [meetingEndedSnack, setMeetingEndedSnack] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(() => isSoundEnabled());
   const [soundVolume, setSoundVolumeState] = useState(() => getSoundVolume());
+  const [soundCategories, setSoundCategories] = useState(
+    () => Object.fromEntries(SOUND_CATEGORIES.map((c) => [c, isCategoryEnabled(c)])) as Record<SoundCategory, boolean>,
+  );
   const [isHost, setIsHost] = useState(false);
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -334,6 +341,10 @@ export default function RoomPage() {
   // re-`room-users` we receive on every reconnect (network blip) doesn't replay
   // it — Meet only chimes when you actually arrive, not on each reconnect.
   const selfJoinChimeRef = useRef(false);
+  // Join/leave chimes: one per burst, none in large meetings (see sound-policy).
+  const [presenceChime] = useState(() => createPresenceChimer((kind) => playSound(kind)));
+  const userCountRef = useRef(0);
+  useEffect(() => { userCountRef.current = users.length; }, [users.length]);
 
   // The backend persists the creator as the meeting's admin. Re-evaluate this
   // on every room/user change (including a leave + rejoin) instead of relying
@@ -641,13 +652,13 @@ export default function RoomPage() {
       setUsers((prev) => (prev.some((x) => x.id === u.id) ? prev : [...prev, u]));
       setMessages((prev) => [...prev, { type: 'event', text: `${u.name} joined`, ts: Date.now() }]);
       pushNote({ kind: 'event', variant: 'join', name: u.name, avatar: u.avatar });
-      playSound('join');
+      presenceChime('join', userCountRef.current + 1);
     });
     socket.on('user-left', (u) => {
       setUsers((prev) => prev.filter((x) => x.id !== u.id));
       setMessages((prev) => [...prev, { type: 'event', text: `${u.name} left`, ts: Date.now() }]);
       pushNote({ kind: 'event', variant: 'leave', name: u.name, avatar: u.avatar });
-      playSound('leave');
+      presenceChime('leave', Math.max(0, userCountRef.current - 1));
     });
     socket.on('chat-message', (msg) => {
       setMessages((prev) => [...prev, {
@@ -897,6 +908,12 @@ export default function RoomPage() {
     muted: !localAudioOn,
     onHint: () => setMutedHint(true),
   });
+  // Soften chat/reaction sounds while you present or talk.
+  const selfSpeaking = activeSpeaker === selfId && localAudioOn;
+  useEffect(() => {
+    setFocus({ presenting: isScreenSharing, speaking: selfSpeaking });
+  }, [isScreenSharing, selfSpeaking]);
+  useEffect(() => () => setFocus({ presenting: false, speaking: false }), []);
   useAutoLowerHand({
     handRaised,
     speaking: activeSpeaker === selfId && localAudioOn,
@@ -2064,7 +2081,10 @@ export default function RoomPage() {
         soundEnabled={soundEnabled}
         onToggleSound={handleToggleSound}
         soundVolume={soundVolume}
-        onSoundVolumeChange={(v, commit) => { setSoundVolumeState(setSoundVolume(v)); if (commit) playSound('message'); }}
+        onSoundVolumeChange={(v, commit) => { setSoundVolumeState(setSoundVolume(v)); if (commit) previewSound('message'); }}
+        soundCategories={soundCategories}
+        onSoundCategoryChange={(cat, on) => setSoundCategories((prev) => ({ ...prev, [cat]: setCategoryEnabled(cat, on) }))}
+        onPreviewSound={previewSound}
         onShowShortcuts={() => setShortcutsOpen(true)}
       />
       {isHost && breakoutOpen && (

@@ -9,6 +9,7 @@ function setup(overrides: Partial<SettingsDialogProps> = {}) {
     showSelf: true, onShowSelfChange: vi.fn(),
     soundEnabled: true, onToggleSound: vi.fn(),
     soundVolume: 0.8, onSoundVolumeChange: vi.fn(),
+    soundCategories: { people: true, chat: true, social: true }, onSoundCategoryChange: vi.fn(), onPreviewSound: vi.fn(),
     onShowShortcuts: vi.fn(),
     ...overrides,
   };
@@ -45,6 +46,30 @@ describe('SettingsDialog', () => {
   it('hides the volume slider while sound effects are off', () => {
     setup({ soundEnabled: false });
     expect(screen.queryByRole('slider', { name: /sound effects volume/i })).toBeNull();
+  });
+
+  it('switches individual kinds of sound on and off', () => {
+    const props = setup({ soundCategories: { people: true, chat: false, social: true } });
+    expect(screen.getByRole('switch', { name: /chat messages/i })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('switch', { name: /people joining or leaving/i }));
+    expect(props.onSoundCategoryChange).toHaveBeenCalledWith('people', false);
+    fireEvent.click(screen.getByRole('switch', { name: /chat messages/i }));
+    expect(props.onSoundCategoryChange).toHaveBeenCalledWith('chat', true);
+    fireEvent.click(screen.getByRole('switch', { name: /reactions and raised hands/i }));
+    expect(props.onSoundCategoryChange).toHaveBeenCalledWith('social', false);
+  });
+
+  it('previews each kind of sound', () => {
+    const props = setup();
+    fireEvent.click(screen.getByRole('button', { name: /preview people joining or leaving/i }));
+    fireEvent.click(screen.getByRole('button', { name: /preview chat messages/i }));
+    fireEvent.click(screen.getByRole('button', { name: /preview reactions and raised hands/i }));
+    expect((props.onPreviewSound as ReturnType<typeof vi.fn>).mock.calls).toEqual([['join'], ['message'], ['raiseHand']]);
+  });
+
+  it('hides the per-sound switches while sound effects are off', () => {
+    setup({ soundEnabled: false });
+    expect(screen.queryByRole('switch', { name: /chat messages/i })).toBeNull();
   });
 
   it('opens the keyboard shortcuts', () => {
