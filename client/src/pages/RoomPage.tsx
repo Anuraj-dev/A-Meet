@@ -269,7 +269,7 @@ export default function RoomPage() {
   useEffect(() => {
     const onLock = ({ locked }: { locked: boolean }) => setRoomLocked(locked);
     const onKnocks = (list: KnockDto[]) => {
-      if (list.some((k) => !knockIdsRef.current.has(k.socketId))) playSound('join');
+      if (list.some((k) => !knockIdsRef.current.has(k.socketId))) playSound('knock');
       knockIdsRef.current = new Set(list.map((k) => k.socketId));
       setKnocks(list);
     };

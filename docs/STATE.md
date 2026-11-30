@@ -28,6 +28,12 @@
   mute all); Settings = one dialog (incoming video, self view, sound effects, shortcuts). Copy
   link lives only in the header. Phones get a 3-column tile row (hand, people, polls, react,
   transcript, audio) at the top of More.
+  Sound design: `client/src/services/sounds.ts` synthesizes every cue (glass bell, mallet,
+  FM electric piano, noise swoosh) in D major pentatonic through one shared room reverb +
+  compressor; new `knock` cue for ask-to-join. Gotcha: keep the AudioContext closing ~3s after
+  the last cue (an always-open context crackles with WebRTC on Linux/PipeWire).
+  `e2e/tests/sound-design.spec.js` renders each cue offline in Chromium and checks levels;
+  set SOUND_WAV_DIR to write WAV previews.
   Also: npm audit fix (main's audit gate was red) and
   restored the TURN-over-TLS README section (coturn doc test was red on main).
   Next candidates: chat reactions/pins, PWA install, noise-cancellation toggle, dial-in is out
