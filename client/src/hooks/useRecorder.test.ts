@@ -23,17 +23,46 @@ class FakeRecorder {
   constructor(stream: any, options: any) { this.stream = stream; this.options = options; recorders.push(this); }
   start() { this.state = 'recording'; }
   stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob(['x']) }); this.onstop?.(); }
+  /** The browser stopping the recorder on its own (encoder failure, track loss). */
+  nativeStop() { this.state = 'inactive'; this.onstop?.(); }
 }
+// A tiny model of the Web Audio graph: which input tracks reach the recording
+// and at what gain, so tests can ask "is my mic audible in the file right now?".
 const connect = vi.fn();
+let sources: Array<{ track: FakeTrack; gain: { value: number } | null }> = [];
 class FakeAudioContext {
   createMediaStreamDestination() { return { stream: new FakeStream([new FakeTrack('audio')]) }; }
-  createMediaStreamSource() { return { connect }; }
+  createMediaStreamSource(stream: FakeStream) {
+    const node = { track: stream.getTracks()[0], gain: null as { value: number } | null };
+    sources.push(node);
+    return {
+      connect: (target: any) => {
+        connect(target);
+        if (target?.gain) node.gain = target.gain;
+        return target;
+      },
+    };
+  }
+  createGain() {
+    const gain = { value: 1 };
+    return { gain, connect: (target: any) => { connect(target); return target; } };
+  }
   close = vi.fn(async () => {});
+}
+/** Whether the given input track is audible in the recording mix. */
+const audible = (track: FakeTrack) => sources.some((s) => s.track === track && (s.gain ? s.gain.value > 0 : true));
+/** Promise whose settlement the test controls (no timing races). */
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
 }
 
 let displayVideo: FakeTrack;
 beforeEach(() => {
   recorders = [];
+  sources = [];
+  connect.mockClear();
   displayVideo = new FakeTrack('video');
   (globalThis as any).MediaStream = FakeStream;
   (globalThis as any).MediaRecorder = FakeRecorder;
@@ -57,7 +86,8 @@ describe('useRecorder', () => {
 
     expect(result.current.recording).toBe(true);
     expect(onStateChange).toHaveBeenCalledWith(true);
-    expect(connect).toHaveBeenCalledTimes(2); // tab audio + mic
+    expect(audible(mic)).toBe(true); // tab audio + mic
+    expect(sources).toHaveLength(2);
     expect(recorders[0].stream.getVideoTracks()).toEqual([displayVideo]);
     expect(recorders[0].options.mimeType).toMatch(/^video\/webm/);
   });
@@ -98,6 +128,177 @@ describe('useRecorder', () => {
     await act(async () => { await result.current.start(); });
     expect(result.current.recording).toBe(false);
     expect(result.current.error).toBe('');
+    expect(onStateChange).not.toHaveBeenCalled();
+  });
+
+  it('muting the call silences the mic in the recording, and unmuting brings it back', async () => {
+    const mic = new FakeTrack('audio');
+    const { result, rerender } = renderHook(
+      ({ muted }) => useRecorder({ micTrack: mic as any, micMuted: muted, fileBase: 'room' }),
+      { initialProps: { muted: false } },
+    );
+    await act(async () => { await result.current.start(); });
+    expect(audible(mic)).toBe(true);
+
+    rerender({ muted: true });
+    expect(audible(mic)).toBe(false);
+
+    rerender({ muted: false });
+    expect(audible(mic)).toBe(true);
+  });
+
+  it('a recording started while muted never captures the mic until the call unmutes', async () => {
+    const mic = new FakeTrack('audio');
+    const gains: number[] = [];
+    connect.mockImplementation((target: any) => { if (target?.gain) gains.push(target.gain.value); });
+    const { result, rerender } = renderHook(
+      ({ muted }) => useRecorder({ micTrack: mic as any, micMuted: muted, fileBase: 'room' }),
+      { initialProps: { muted: true } },
+    );
+    await act(async () => { await result.current.start(); });
+
+    // Silent from the very first sample: the gate is shut before it is wired in.
+    expect(gains[0]).toBe(0);
+    expect(audible(mic)).toBe(false);
+    rerender({ muted: false });
+    expect(audible(mic)).toBe(true);
+  });
+
+  it('leaves the call mic running when the recording ends', async () => {
+    const mic = new FakeTrack('audio');
+    const { result } = renderHook(() => useRecorder({ micTrack: mic as any, micMuted: false, fileBase: 'room' }));
+    await act(async () => { await result.current.start(); });
+    act(() => result.current.stop());
+    expect(mic.stopped).toBe(false);
+  });
+
+  it('a picker accepted after leaving the room releases the capture and never announces', async () => {
+    const picked = deferred<FakeStream>();
+    (navigator.mediaDevices.getDisplayMedia as any).mockReturnValueOnce(picked.promise);
+    const onStateChange = vi.fn();
+    const { result, unmount } = renderHook(() => useRecorder({ micTrack: null, fileBase: 'room', onStateChange }));
+
+    let pending!: Promise<string | null>;
+    act(() => { pending = result.current.start(); });
+    unmount();
+    const tabAudio = new FakeTrack('audio');
+    await act(async () => { picked.resolve(new FakeStream([displayVideo, tabAudio])); await pending; });
+
+    expect(displayVideo.stopped).toBe(true);
+    expect(tabAudio.stopped).toBe(true);
+    expect(recorders).toHaveLength(0);
+    expect(onStateChange).not.toHaveBeenCalled();
+  });
+
+  it('a picker accepted after moving to another room releases the capture', async () => {
+    const picked = deferred<FakeStream>();
+    (navigator.mediaDevices.getDisplayMedia as any).mockReturnValueOnce(picked.promise);
+    const onStateChange = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ room }) => useRecorder({ micTrack: null, fileBase: room, onStateChange }),
+      { initialProps: { room: 'main' } },
+    );
+
+    let pending!: Promise<string | null>;
+    act(() => { pending = result.current.start(); });
+    rerender({ room: 'breakout' });
+    await act(async () => { picked.resolve(new FakeStream([displayVideo])); await pending; });
+
+    expect(displayVideo.stopped).toBe(true);
+    expect(result.current.recording).toBe(false);
+    expect(onStateChange).not.toHaveBeenCalled();
+  });
+
+  it('moving to another room stops an active recording', async () => {
+    const onStateChange = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ room }) => useRecorder({ micTrack: null, fileBase: room, onStateChange }),
+      { initialProps: { room: 'main' } },
+    );
+    await act(async () => { await result.current.start(); });
+    rerender({ room: 'breakout' });
+    expect(result.current.recording).toBe(false);
+    expect(displayVideo.stopped).toBe(true);
+    expect(onStateChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('ignores a second start while the picker is still open', async () => {
+    const picked = deferred<FakeStream>();
+    (navigator.mediaDevices.getDisplayMedia as any).mockReturnValueOnce(picked.promise);
+    const { result } = renderHook(() => useRecorder({ micTrack: null, fileBase: 'room' }));
+
+    let first!: Promise<string | null>;
+    let second!: Promise<string | null>;
+    act(() => { first = result.current.start(); second = result.current.start(); });
+    await act(async () => { picked.resolve(new FakeStream([displayVideo])); await first; await second; });
+
+    expect(navigator.mediaDevices.getDisplayMedia).toHaveBeenCalledTimes(1);
+    expect(recorders).toHaveLength(1);
+  });
+
+  it('a recorder the browser stops on its own clears REC, announces it, and allows a new start', async () => {
+    const onStateChange = vi.fn();
+    const { result } = renderHook(() => useRecorder({ micTrack: null, fileBase: 'room', onStateChange }));
+    await act(async () => { await result.current.start(); });
+
+    act(() => recorders[0].nativeStop());
+
+    expect(result.current.recording).toBe(false);
+    expect(onStateChange).toHaveBeenLastCalledWith(false);
+    expect(displayVideo.stopped).toBe(true);
+    displayVideo = new FakeTrack('video');
+    (navigator.mediaDevices.getDisplayMedia as any).mockResolvedValueOnce(new FakeStream([displayVideo]));
+    await act(async () => { await result.current.start(); });
+    expect(result.current.recording).toBe(true);
+  });
+
+  it('a recorder error finalizes the recording exactly once', async () => {
+    const onStateChange = vi.fn();
+    const { result } = renderHook(() => useRecorder({ micTrack: null, fileBase: 'room', onStateChange }));
+    await act(async () => { await result.current.start(); });
+
+    act(() => { recorders[0].onerror?.(new Event('error')); });
+    act(() => { recorders[0].nativeStop(); });
+    act(() => result.current.stop());
+
+    expect(result.current.recording).toBe(false);
+    expect(onStateChange.mock.calls.filter(([on]) => on === false)).toHaveLength(1);
+  });
+
+  it('manual stop followed by the browser stop event announces false once', async () => {
+    const onStateChange = vi.fn();
+    const { result } = renderHook(() => useRecorder({ micTrack: null, fileBase: 'room', onStateChange }));
+    await act(async () => { await result.current.start(); });
+    act(() => result.current.stop());
+    act(() => { displayVideo.dispatchEvent(new Event('ended')); });
+    expect(onStateChange.mock.calls.filter(([on]) => on === false)).toHaveLength(1);
+  });
+
+  it('re-announces an active recording when the room no longer lists it (after a reconnect)', async () => {
+    const onStateChange = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ listed }) => useRecorder({ micTrack: null, fileBase: 'room', onStateChange, announced: listed }),
+      { initialProps: { listed: false } },
+    );
+    await act(async () => { await result.current.start(); });
+    rerender({ listed: true }); // server echoed us as a recorder
+    onStateChange.mockClear();
+
+    rerender({ listed: false }); // socket dropped and rejoined: server forgot us
+    expect(onStateChange).toHaveBeenCalledWith(true);
+  });
+
+  it('does not re-announce once the recording has stopped', async () => {
+    const onStateChange = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ listed }) => useRecorder({ micTrack: null, fileBase: 'room', onStateChange, announced: listed }),
+      { initialProps: { listed: false } },
+    );
+    await act(async () => { await result.current.start(); });
+    rerender({ listed: true });
+    act(() => result.current.stop());
+    onStateChange.mockClear();
+    rerender({ listed: false });
     expect(onStateChange).not.toHaveBeenCalled();
   });
 

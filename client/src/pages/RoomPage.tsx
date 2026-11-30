@@ -521,8 +521,10 @@ export default function RoomPage() {
   }, [pushNote]);
   const recorder = useRecorder({
     micTrack: localStream?.getAudioTracks()[0] ?? null,
+    micMuted: !localAudioOn,
     fileBase: roomId,
     onStateChange: (recording) => socket.emit('recording-state', { recording }),
+    announced: recorders.some((r) => r.id === user?.id),
   });
   const handleToggleRecording = async () => {
     if (recorder.recording) {
