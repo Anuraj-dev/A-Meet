@@ -10,7 +10,7 @@
 // records each `.on(event, cb)`; we invoke the captured callbacks and assert
 // external effects (acks, and whether mediasoup/store functions were called).
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/sfu/sfu-rooms.js', () => ({
   getOrCreateRoom: vi.fn(),
@@ -30,9 +30,12 @@ vi.mock('../src/config/logger.js', () => ({
 
 import { registerSfuHandlers } from '../src/socket/sfu-handlers.js';
 import {
-  getOrCreateRoom, getRoom, getPeer, listOtherProducers,
+  getOrCreateRoom, getRoom, getPeer, listOtherProducers, addPeer, closeRoomIfEmpty,
 } from '../src/sfu/sfu-rooms.js';
 import { Room } from '../src/models/Room.js';
+import { roomQuery } from './helpers/room-query.js';
+import { clearAccess, setLocked } from '../src/rooms/room-access.js';
+import { clearBreakouts, openBreakouts } from '../src/rooms/breakout-manager.js';
 import {
   MAX_TRANSPORTS_PER_PEER, MAX_PRODUCERS_PER_PEER, MAX_CONSUMERS_PER_PEER,
 } from '../src/sfu/config.js';
@@ -78,7 +81,7 @@ function makeRoom() {
 
 // Seed the socketRoom map by driving a successful join (valid + active room).
 async function joinRoom(handlers, room) {
-  Room.findOne.mockResolvedValue({ active: true, admin: 'user-1' });
+  Room.findOne.mockImplementation(() => roomQuery({ active: true, admin: 'user-1' }));
   getOrCreateRoom.mockResolvedValue(room);
   await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, vi.fn());
 }
@@ -110,7 +113,7 @@ describe('SFU roomId validation before minting a Router', () => {
 
   it('rejects a well-formed code that does not exist in the DB', async () => {
     const { handlers } = setup();
-    Room.findOne.mockResolvedValue(null);
+    Room.findOne.mockImplementation(() => roomQuery(null));
     const cb = vi.fn();
 
     await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, cb);
@@ -122,7 +125,7 @@ describe('SFU roomId validation before minting a Router', () => {
 
   it('rejects a room that exists but has ended (active:false)', async () => {
     const { handlers } = setup();
-    Room.findOne.mockResolvedValue({ active: false });
+    Room.findOne.mockImplementation(() => roomQuery({ active: false }));
     const cb = vi.fn();
 
     await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, cb);
@@ -134,7 +137,7 @@ describe('SFU roomId validation before minting a Router', () => {
   it('accepts a valid, active room and mints the Router', async () => {
     const { handlers } = setup();
     const room = makeRoom();
-    Room.findOne.mockResolvedValue({ active: true });
+    Room.findOne.mockImplementation(() => roomQuery({ active: true }));
     getOrCreateRoom.mockResolvedValue(room);
     const cb = vi.fn();
 
@@ -147,13 +150,79 @@ describe('SFU roomId validation before minting a Router', () => {
   it('normalizes an uppercased code to lowercase (mirrors the REST lookup)', async () => {
     const { handlers } = setup();
     const room = makeRoom();
-    Room.findOne.mockResolvedValue({ active: true });
+    Room.findOne.mockImplementation(() => roomQuery({ active: true }));
     getOrCreateRoom.mockResolvedValue(room);
 
     await handlers['sfu-get-rtp-capabilities']({ roomId: 'ABC-DEFG-HIJ' }, vi.fn());
 
     expect(Room.findOne).toHaveBeenCalledWith({ roomId: ROOM });
     expect(getOrCreateRoom).toHaveBeenCalledWith(ROOM);
+  });
+});
+
+describe('SFU admission', () => {
+  const PARENT = 'par-entm-eet';
+  afterEach(() => { clearAccess(ROOM); clearAccess(PARENT); clearBreakouts(PARENT); });
+
+  it('re-checks the lock after router creation and never registers a peer locked out meanwhile', async () => {
+    const { handlers, socket } = setup();
+    Room.findOne.mockImplementation(() => roomQuery({ active: true, admin: 'someone-else' }));
+    getOrCreateRoom.mockImplementation(async () => {
+      setLocked(ROOM, true, []); // the host locks while the router is being created
+      return makeRoom();
+    });
+    const cb = vi.fn();
+
+    await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, cb);
+
+    expect(cb).toHaveBeenCalledWith({ error: 'This meeting is locked' });
+    expect(addPeer).not.toHaveBeenCalled();
+    expect(socket.join).not.toHaveBeenCalled();
+    expect(closeRoomIfEmpty).toHaveBeenCalledWith(ROOM);
+  });
+
+  it('does not register a socket that disconnected while the router was created', async () => {
+    const { handlers, socket } = setup();
+    Room.findOne.mockImplementation(() => roomQuery({ active: true }));
+    getOrCreateRoom.mockImplementation(async () => { socket.disconnected = true; return makeRoom(); });
+
+    await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, vi.fn());
+
+    expect(addPeer).not.toHaveBeenCalled();
+    expect(socket.join).not.toHaveBeenCalled();
+  });
+
+  it('a breakout child admits only users admitted to its locked parent', async () => {
+    const docs = {
+      [PARENT]: { active: true, admin: 'host-id', parentRoomId: null },
+      [ROOM]: { active: true, admin: 'host-id', parentRoomId: PARENT },
+    };
+    Room.findOne.mockImplementation(({ roomId }) => roomQuery(docs[roomId] ?? null));
+    getOrCreateRoom.mockResolvedValue(makeRoom());
+    openBreakouts(PARENT, [{ roomId: ROOM, name: 'Room 1' }], {});
+    setLocked(PARENT, true, []);
+
+    const { handlers } = setup();
+    const denied = vi.fn();
+    await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, denied);
+    expect(denied).toHaveBeenCalledWith({ error: 'This meeting is locked' });
+    expect(getOrCreateRoom).not.toHaveBeenCalled();
+
+    setLocked(PARENT, true, ['user-1']);
+    const allowed = vi.fn();
+    await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, allowed);
+    expect(allowed).toHaveBeenCalledWith({ rtpCapabilities: expect.anything() });
+  });
+
+  it('a breakout child whose session closed is refused', async () => {
+    Room.findOne.mockImplementation(({ roomId }) => roomQuery(roomId === ROOM
+      ? { active: true, admin: 'user-1', parentRoomId: PARENT }
+      : { active: true, admin: 'user-1', parentRoomId: null }));
+    const { handlers } = setup();
+    const cb = vi.fn();
+    await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, cb);
+    expect(cb).toHaveBeenCalledWith({ error: 'Meeting has ended' });
+    expect(getOrCreateRoom).not.toHaveBeenCalled();
   });
 });
 

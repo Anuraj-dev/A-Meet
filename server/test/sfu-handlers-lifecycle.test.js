@@ -29,6 +29,7 @@ import {
   getOrCreateRoom, getRoom, getPeer, addPeer, removePeer, closeRoomIfEmpty,
 } from '../src/sfu/sfu-rooms.js';
 import { Room } from '../src/models/Room.js';
+import { roomQuery } from './helpers/room-query.js';
 
 // A well-formed Google Meet-style room code (xxx-xxxx-xxx). The SFU entry point
 // now validates this format and the room's DB existence before minting a Router.
@@ -91,7 +92,7 @@ const emitted = (emits, event) => emits.find((e) => e.event === event);
 beforeEach(() => {
   vi.clearAllMocks();
   // The entry handler now requires the room to exist and be active in the DB.
-  Room.findOne.mockResolvedValue({ active: true });
+  Room.findOne.mockImplementation(() => roomQuery({ active: true }));
 });
 
 describe('SFU lifecycle handlers', () => {

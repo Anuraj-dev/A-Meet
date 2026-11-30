@@ -15,7 +15,7 @@ import {
   listOtherProducers, removePeer, closeRoomIfEmpty,
 } from '../sfu/sfu-rooms.js';
 import { Room } from '../models/Room.js';
-import { canEnter } from '../rooms/room-access.js';
+import { prepareAdmission, type AdmissionDenial } from '../rooms/meeting-admission.js';
 import { getPolicy } from '../rooms/room-policy.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
 import { getUserRoom } from './room-manager.js';
@@ -29,6 +29,12 @@ import type { SfuHandRaiseUpdatePayload } from '@a-meet/contracts';
 // of M1's room-manager) and set before any transport work, so it never races
 // the chat effect's join-room.
 const socketRoom = new Map<string, string>();
+
+const ADMISSION_ERRORS: Record<AdmissionDenial, string> = {
+  'not-found': 'Room not found',
+  ended: 'Meeting has ended',
+  locked: 'This meeting is locked',
+};
 
 export function registerSfuHandlers(io: Server, socket: Socket) {
   // Register a rate-limited event handler: each invocation spends a token from
@@ -70,14 +76,21 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
       if (error) throw new Error(error);
       const roomId = value.roomId;
 
-      const roomDoc = await Room.findOne({ roomId });
-      if (!roomDoc) throw new Error('Room not found');
-      if (roomDoc.active === false) throw new Error('Meeting has ended');
-      if (!canEnter(roomId, socket.user.id, isRoomAdmin(roomDoc, socket.user?.id))) {
-        throw new Error('This meeting is locked');
-      }
+      // Same admission as join-room: existing + active meeting, lock, and
+      // breakouts entered only through their parent.
+      const admission = await prepareAdmission(roomId, socket.user.id);
+      const before = admission.check();
+      if (!before.ok) throw new Error(ADMISSION_ERRORS[before.reason]);
 
       const room = await getOrCreateRoom(roomId);
+      // Router creation awaited: the host may have locked the meeting or the
+      // socket may have gone in the meantime. Re-check right before registering
+      // the peer, and release a router nobody ended up using.
+      const after = admission.check();
+      if (!after.ok || socket.disconnected) {
+        closeRoomIfEmpty(roomId);
+        throw new Error(after.ok ? 'Disconnected' : ADMISSION_ERRORS[after.reason]);
+      }
       addPeer(roomId, socket.id, socket.user);
       socketRoom.set(socket.id, roomId);
       socket.join(roomId); // idempotent with chat's join; makes SFU self-sufficient

@@ -176,8 +176,12 @@ export interface AccessServerToClientEvents {
   'knock-pending': (knocks: KnockDto[]) => void;
   /** To a knocker: the admin's answer. */
   'knock-result': (payload: { admitted: boolean }) => void;
-  /** join-room refused because the meeting is locked and you weren't admitted. */
-  'join-denied': (payload: { reason: 'locked' }) => void;
+  /**
+   * join-room refused: the meeting is locked and you weren't admitted, it
+   * doesn't exist, it has ended (or its breakout session closed), or the
+   * server couldn't check right now.
+   */
+  'join-denied': (payload: { reason: 'locked' | 'not-found' | 'ended' | 'unavailable' }) => void;
 }
 export interface AccessClientToServerEvents {
   'room-lock': (payload: { locked: boolean }, callback: (response: SocketAck<{ ok: true }>) => void) => void;

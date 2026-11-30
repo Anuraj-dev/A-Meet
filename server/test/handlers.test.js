@@ -47,18 +47,19 @@ vi.mock('../src/socket/summary-handlers.js', () => ({
 vi.mock('../src/socket/access-handlers.js', () => ({
   registerAccessHandlers: vi.fn(),
   emitAccessSnapshot: vi.fn(async () => {}),
-  mayJoinRoom: vi.fn(async () => true),
   handleAccessDisconnect: vi.fn(),
 }));
 vi.mock('../src/rooms/room-access.js', () => ({
-  isLocked: vi.fn(() => false),
-  canEnter: vi.fn(() => true),
   clearAccess: vi.fn(),
 }));
 vi.mock('../src/socket/breakout-handlers.js', () => ({
   registerBreakoutHandlers: vi.fn(),
   emitBreakoutSnapshot: vi.fn(async () => {}),
   refreshBreakoutOverview: vi.fn(),
+}));
+vi.mock('../src/rooms/meeting-admission.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  prepareAdmission: vi.fn(),
 }));
 vi.mock('../src/rooms/attendance.js', () => ({ recordJoin: vi.fn(), recordLeave: vi.fn() }));
 vi.mock('../src/config/logger.js', () => ({
@@ -70,10 +71,10 @@ import { registerWebrtcHandlers } from '../src/socket/webrtc.js';
 import { registerSfuHandlers } from '../src/socket/sfu-handlers.js';
 import { registerSummaryHandlers, emitSummarySnapshot } from '../src/socket/summary-handlers.js';
 import {
-  registerAccessHandlers, emitAccessSnapshot, mayJoinRoom, handleAccessDisconnect,
+  registerAccessHandlers, emitAccessSnapshot, handleAccessDisconnect,
 } from '../src/socket/access-handlers.js';
-import { isLocked, canEnter } from '../src/rooms/room-access.js';
 import { recordJoin, recordLeave } from '../src/rooms/attendance.js';
+import { prepareAdmission } from '../src/rooms/meeting-admission.js';
 import {
   registerBreakoutHandlers, emitBreakoutSnapshot, refreshBreakoutOverview,
 } from '../src/socket/breakout-handlers.js';
@@ -99,7 +100,7 @@ import {
 } from '../src/transcription/meeting-transcription.js';
 
 const USER = { id: 'user-1', name: 'Alice' };
-const ROOM = 'room-abc';
+const ROOM = 'abc-defg-hij';
 
 // Build a fake io/socket pair that captures handlers and collects emits.
 function makeSocket(user = USER, socketId = 'sock-1') {
@@ -154,6 +155,7 @@ beforeEach(() => {
   stopTranscript.mockReturnValue({ active: false });
   Room.findOne.mockReturnValue({ select: vi.fn().mockReturnValue({ lean: vi.fn().mockResolvedValue({ admin: USER.id }) }) });
   isRoomAdmin.mockReturnValue(true);
+  prepareAdmission.mockImplementation(async (roomId) => ({ roomId, check: () => ({ ok: true }) }));
 });
 
 afterEach(() => {
@@ -189,24 +191,24 @@ describe('registerHandlers — connection wiring', () => {
 // join-room
 // ---------------------------------------------------------------------------
 describe('join-room', () => {
-  it('ignores a non-string roomId', () => {
+  it('ignores a non-string roomId', async () => {
     const { handlers } = setup();
-    handlers['join-room'](42);
+    await handlers['join-room'](42);
     expect(addUser).not.toHaveBeenCalled();
   });
 
-  it('ignores an empty-string roomId', () => {
+  it('ignores an empty-string roomId', async () => {
     const { handlers } = setup();
-    handlers['join-room']('');
+    await handlers['join-room']('');
     expect(addUser).not.toHaveBeenCalled();
   });
 
-  it('joins the room, adds the user, emits room-users + transcript-snapshot to the joiner', () => {
+  it('joins the room, adds the user, emits room-users + transcript-snapshot to the joiner', async () => {
     const { handlers, socket, socketEmits } = setup();
     getRoomUsers.mockReturnValue([USER]);
     getTranscriptSnapshot.mockReturnValue({ active: false, segments: [] });
 
-    handlers['join-room'](ROOM);
+    await handlers['join-room'](ROOM);
 
     expect(socket.join).toHaveBeenCalledWith(ROOM);
     expect(addUser).toHaveBeenCalledWith(ROOM, socket.id, USER);
@@ -224,26 +226,71 @@ describe('join-room', () => {
 
   it('a locked meeting turns away users who were not admitted', async () => {
     const { handlers, socket, socketEmits } = setup();
-    isLocked.mockReturnValueOnce(true);
-    canEnter.mockReturnValueOnce(false);
-    mayJoinRoom.mockResolvedValueOnce(false);
+    prepareAdmission.mockResolvedValueOnce({ roomId: ROOM, check: () => ({ ok: false, reason: 'locked' }) });
 
-    handlers['join-room'](ROOM);
-    await vi.waitFor(() => expect(socketEmits).toContainEqual({ event: 'join-denied', payload: { reason: 'locked' } }));
+    await handlers['join-room'](ROOM);
 
+    expect(socketEmits).toContainEqual({ event: 'join-denied', payload: { reason: 'locked' } });
     expect(addUser).not.toHaveBeenCalled();
     expect(socket.join).not.toHaveBeenCalled();
   });
 
   it('a locked meeting still lets the admin (or an admitted user) in', async () => {
     const { handlers, socket } = setup();
-    isLocked.mockReturnValueOnce(true);
-    canEnter.mockReturnValueOnce(false);
-    mayJoinRoom.mockResolvedValueOnce(true);
-
-    handlers['join-room'](ROOM);
-    await vi.waitFor(() => expect(addUser).toHaveBeenCalledWith(ROOM, socket.id, USER));
+    await handlers['join-room'](ROOM);
+    expect(prepareAdmission).toHaveBeenCalledWith(ROOM, USER.id);
+    expect(addUser).toHaveBeenCalledWith(ROOM, socket.id, USER);
     expect(emitAccessSnapshot).toHaveBeenCalledWith(socket, ROOM);
+  });
+
+  it.each([
+    ['another socket\'s private room id', 'Xy1AbCdEfGhIjKlMnOp'],
+    ['a free-form string', 'room-abc'],
+    ['an object', { roomId: 'abc-defg-hij' }],
+  ])('never subscribes to %s', async (_label, roomId) => {
+    const { handlers, socket } = setup();
+    await handlers['join-room'](roomId);
+    expect(socket.join).not.toHaveBeenCalled();
+    expect(addUser).not.toHaveBeenCalled();
+    expect(prepareAdmission).not.toHaveBeenCalled();
+  });
+
+  it('normalizes an upper-cased code to the canonical room', async () => {
+    const { handlers, socket } = setup();
+    await handlers['join-room']('ABC-DEFG-HIJ');
+    expect(socket.join).toHaveBeenCalledWith(ROOM);
+  });
+
+  it.each(['not-found', 'ended'])('a %s meeting is refused before any retained data is sent', async (reason) => {
+    const { handlers, socket, socketEmits } = setup();
+    prepareAdmission.mockResolvedValueOnce({ roomId: ROOM, check: () => ({ ok: false, reason }) });
+
+    await handlers['join-room'](ROOM);
+
+    expect(socketEmits).toContainEqual({ event: 'join-denied', payload: { reason } });
+    expect(socket.join).not.toHaveBeenCalled();
+    expect(socketEmits.some((e) => e.event === 'transcript-snapshot')).toBe(false);
+    expect(emitCollabSnapshot).not.toHaveBeenCalled();
+    expect(emitSummarySnapshot).not.toHaveBeenCalled();
+  });
+
+  it('a room lookup failure is refused, not joined', async () => {
+    const { handlers, socket, socketEmits } = setup();
+    prepareAdmission.mockRejectedValueOnce(new Error('db down'));
+    await handlers['join-room'](ROOM);
+    expect(socketEmits).toContainEqual({ event: 'join-denied', payload: { reason: 'unavailable' } });
+    expect(socket.join).not.toHaveBeenCalled();
+  });
+
+  it('a socket that disconnected during the lookup is not added', async () => {
+    const { handlers, socket } = setup();
+    prepareAdmission.mockImplementationOnce(async (roomId) => {
+      socket.disconnected = true;
+      return { roomId, check: () => ({ ok: true }) };
+    });
+    await handlers['join-room'](ROOM);
+    expect(socket.join).not.toHaveBeenCalled();
+    expect(addUser).not.toHaveBeenCalled();
   });
 
   it('schedules polls / Q&A expiry when the last user leaves', () => {
@@ -269,11 +316,11 @@ describe('join-room', () => {
     expect(recordLeave).toHaveBeenCalledWith(ROOM, USER.id);
   });
 
-  it('emits user-joined to peers (tagged with the socketId) when the user was not already present', () => {
+  it('emits user-joined to peers (tagged with the socketId) when the user was not already present', async () => {
     const { handlers, socket, socketEmits } = setup();
     isUserInRoom.mockReturnValue(false);
 
-    handlers['join-room'](ROOM);
+    await handlers['join-room'](ROOM);
 
     const joined = socketEmits.find((e) => e.event === 'user-joined');
     expect(joined).toBeTruthy();
@@ -282,11 +329,11 @@ describe('join-room', () => {
     expect(joined.payload).toMatchObject({ ...USER, socketId: socket.id });
   });
 
-  it('does NOT emit user-joined when the user was already present (multi-tab)', () => {
+  it('does NOT emit user-joined when the user was already present (multi-tab)', async () => {
     const { handlers, socketEmits } = setup();
     isUserInRoom.mockReturnValue(true);
 
-    handlers['join-room'](ROOM);
+    await handlers['join-room'](ROOM);
 
     expect(socketEmits.some((e) => e.event === 'user-joined')).toBe(false);
   });
@@ -362,7 +409,7 @@ describe('disconnect grace window', () => {
     expect(ioEmits.some((e) => e.event === 'user-left')).toBe(true);
   });
 
-  it('cancels the deferred leave when the user rejoins within the grace window', () => {
+  it('cancels the deferred leave when the user rejoins within the grace window', async () => {
     const { handlers, ioEmits } = setup();
     removeUser.mockReturnValue({ roomId: ROOM, user: USER });
     isUserInRoom.mockReturnValue(false);
@@ -370,7 +417,7 @@ describe('disconnect grace window', () => {
     handlers['disconnect']();
 
     // Rejoin before the 4s timer fires — join-room cancels the pending leave.
-    handlers['join-room'](ROOM);
+    await handlers['join-room'](ROOM);
 
     vi.advanceTimersByTime(4000);
 
@@ -378,7 +425,7 @@ describe('disconnect grace window', () => {
     expect(ioEmits.some((e) => e.event === 'user-left')).toBe(false);
   });
 
-  it('suppresses user-joined when rejoining within the grace window', () => {
+  it('suppresses user-joined when rejoining within the grace window', async () => {
     const { handlers, socketEmits } = setup();
     removeUser.mockReturnValue({ roomId: ROOM, user: USER });
     isUserInRoom.mockReturnValue(false);
@@ -388,13 +435,13 @@ describe('disconnect grace window', () => {
     socketEmits.length = 0;
 
     // Rejoin in grace window
-    handlers['join-room'](ROOM);
+    await handlers['join-room'](ROOM);
 
     // user-joined should be suppressed since rejoinedInGrace is true
     expect(socketEmits.some((e) => e.event === 'user-joined')).toBe(false);
   });
 
-  it('pushes peers an updated roster when a peer rejoins within the grace window', () => {
+  it('pushes peers an updated roster when a peer rejoins within the grace window', async () => {
     const { handlers, socketEmits } = setup();
     removeUser.mockReturnValue({ roomId: ROOM, user: USER });
     isUserInRoom.mockReturnValue(false);
@@ -403,7 +450,7 @@ describe('disconnect grace window', () => {
     handlers['disconnect']();
     socketEmits.length = 0; // ignore emits from the original join
 
-    handlers['join-room'](ROOM);
+    await handlers['join-room'](ROOM);
 
     // Peers (socket.to(roomId)) get a fresh room-users so their moderation
     // targets follow the reconnected peer's new socket id — even though the
@@ -772,7 +819,7 @@ describe('chat reactions and pins', () => {
     expect(ok).toEqual({ ok: true });
     expect(ioEmits).toContainEqual(expect.objectContaining({ target: ROOM, event: 'chat-pinned', payload: expect.objectContaining({ text: 'agenda: ship it' }) }));
 
-    handlers['join-room'](ROOM);
+    await handlers['join-room'](ROOM);
     expect(socketEmits).toContainEqual(expect.objectContaining({ event: 'chat-pinned', payload: expect.objectContaining({ id: messageId }) }));
     void socket;
   });

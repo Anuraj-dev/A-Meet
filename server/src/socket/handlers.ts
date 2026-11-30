@@ -2,10 +2,8 @@ import { addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom, getRoomSt
 import { registerWebrtcHandlers } from './webrtc.js';
 import { registerSfuHandlers } from './sfu-handlers.js';
 import { emitSummarySnapshot, registerSummaryHandlers } from './summary-handlers.js';
-import {
-  emitAccessSnapshot, handleAccessDisconnect, mayJoinRoom, registerAccessHandlers,
-} from './access-handlers.js';
-import { canEnter, isLocked } from '../rooms/room-access.js';
+import { emitAccessSnapshot, handleAccessDisconnect, registerAccessHandlers } from './access-handlers.js';
+import { parseRoomCode, prepareAdmission } from '../rooms/meeting-admission.js';
 import { emitBreakoutSnapshot, refreshBreakoutOverview, registerBreakoutHandlers } from './breakout-handlers.js';
 import { recordJoin, recordLeave } from '../rooms/attendance.js';
 import { getPinned, pinMessage, recordMessage, toggleReaction } from './chat-extras.js';
@@ -73,15 +71,26 @@ export function registerHandlers(io: Server) {
     registerAccessHandlers(io, socket);
     registerBreakoutHandlers(io, socket);
 
-    socket.on('join-room', socketRateLimiter.guard(socket, 'signaling', 'join-room', (roomId) => {
-      if (!roomId || typeof roomId !== 'string') return;
-      // Locked meeting: only the admin and admitted users get in. The common
-      // (unlocked) path stays synchronous.
-      if (isLocked(roomId) && !canEnter(roomId, socket.user.id, false) && !isUserInRoom(roomId, socket.user.id)) {
-        void mayJoinRoom(roomId, socket.user).then((ok) => {
-          if (ok) joinRoom(roomId);
-          else socket.emit('join-denied', { reason: 'locked' });
-        });
+    socket.on('join-room', socketRateLimiter.guard(socket, 'signaling', 'join-room', async (rawRoomId: unknown) => {
+      // Only a real meeting code ever becomes a Socket.IO room name: socket ids
+      // are private room names too, and joining one would leak that socket's
+      // DMs and targeted events.
+      const roomId = parseRoomCode(rawRoomId);
+      if (!roomId) return;
+      // The meeting must exist and be active (an ended meeting's transcript,
+      // notes and pins stay retained for a while), and a locked meeting or a
+      // breakout admits only through the shared admission check.
+      let verdict;
+      try {
+        verdict = (await prepareAdmission(roomId, socket.user.id)).check();
+      } catch (err) {
+        logger.warn({ event: 'room.joinLookupFailed', roomId, err: err instanceof Error ? err.message : String(err) }, 'room lookup failed on join');
+        socket.emit('join-denied', { reason: 'unavailable' });
+        return;
+      }
+      if (socket.disconnected) return;
+      if (!verdict.ok) {
+        socket.emit('join-denied', { reason: verdict.reason });
         return;
       }
       joinRoom(roomId);
