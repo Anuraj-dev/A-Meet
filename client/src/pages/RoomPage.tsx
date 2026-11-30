@@ -51,6 +51,7 @@ import { useCallShortcuts } from '../hooks/useCallShortcuts';
 import { useCollab } from '../hooks/useCollab';
 import { formatDuration, useTalkTime } from '../hooks/useTalkTime';
 import { useRecorder } from '../hooks/useRecorder';
+import { shareBlockedReason } from '../utils/share-policy';
 import { useHandQueue } from '../hooks/useHandQueue';
 import { useAutoLowerHand } from '../hooks/useAutoLowerHand';
 import { useMutedSpeechHint } from '../hooks/useMutedSpeechHint';
@@ -923,9 +924,12 @@ export default function RoomPage() {
     speaking: activeSpeaker === selfId && localAudioOn,
     lower: () => { toggleHand(); pushNote({ kind: 'event', variant: 'info', text: 'Your hand was lowered because you started speaking' }); },
   });
+  const shareBlocked = shareBlockedReason({ isHost, allowScreenShare: policy.allowScreenShare });
   const handleToggleShare = () => {
-    if (isScreenSharing) { playSound('shareStop'); stopScreenShare(); }
-    else { playSound('shareStart'); shareScreen(); }
+    if (isScreenSharing) { playSound('shareStop'); stopScreenShare(); return; }
+    // Shared by the control bar and the command palette: check before the picker opens.
+    if (shareBlocked) { pushNote({ kind: 'event', variant: 'info', text: shareBlocked }); return; }
+    playSound('shareStart'); shareScreen();
   };
   const doLeave = (endForAll = false) => {
     playSound('callEnd');
@@ -1971,7 +1975,7 @@ export default function RoomPage() {
               outputVolume={outputVolume} onOutputVolumeChange={setOutputVolume}
               showPinToggle={hasScreen} pinned={controlsPinned} onTogglePin={() => setControlsPinned((v) => !v)}
               moreItems={moreItems}
-              shareDisabledReason={!isHost && !policy.allowScreenShare ? 'Presenting is turned off by the host' : undefined}
+              shareDisabledReason={shareBlocked}
               reactDisabledReason={!isHost && !policy.allowReactions ? 'Reactions are turned off by the host' : undefined}
               showActivities={showActivities}
               activitiesBadge={collab.unseen}
