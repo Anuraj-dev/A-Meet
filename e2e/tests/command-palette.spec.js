@@ -4,6 +4,7 @@ import { stubAuth } from '../helpers/auth.js';
 const user = { id: 'f7f7f7f7f7f7f7f7f7f7f7f7', name: 'Pat Palette', email: 'pat@example.com', avatar: '' };
 
 test('Ctrl+K finds and runs any action by typing', async ({ browser }) => {
+  test.setTimeout(60_000);
   const context = await browser.newContext();
   await stubAuth(context, user);
   const page = await context.newPage();

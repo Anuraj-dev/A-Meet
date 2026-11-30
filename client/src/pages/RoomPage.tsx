@@ -54,6 +54,7 @@ import { useRecorder } from '../hooks/useRecorder';
 import { useHandQueue } from '../hooks/useHandQueue';
 import { useAutoLowerHand } from '../hooks/useAutoLowerHand';
 import { useMutedSpeechHint } from '../hooks/useMutedSpeechHint';
+import { useFirstRunTip } from '../hooks/useFirstRunTip';
 import BackgroundPicker from '../components/BackgroundPicker';
 import {
   BACKGROUND_PREF_KEY, LEGACY_BLUR_KEY, parseBackgroundChoice, type BackgroundChoice,
@@ -879,6 +880,14 @@ export default function RoomPage() {
   const handleToggleAudio = () => { playSound(localAudioOn ? 'toggleOff' : 'toggleOn'); toggleAudio(); };
   const handleToggleVideo = () => { playSound(localVideoOn ? 'toggleOff' : 'toggleOn'); toggleVideo(); };
   const handleToggleHand = () => { if (!handRaised) playSound('raiseHand'); toggleHand(); };
+  useFirstRunTip(socketConnected, () => pushNote({
+    kind: 'event',
+    variant: 'info',
+    text: isMobile
+      ? 'Tip: everything else lives under More (⋮)'
+      : 'Tip: press Ctrl+K to search every action · hold Space to talk while muted',
+    duration: 10_000,
+  }));
   const [mutedHint, setMutedHint] = useState(false);
   useMutedSpeechHint({
     track: hasMic ? localStream?.getAudioTracks()[0] ?? null : null,
