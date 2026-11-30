@@ -80,6 +80,19 @@ export interface ControlBarProps {
   micGain?: number; onMicGainChange: (value: number) => void;
   outputVolume?: number; onOutputVolumeChange: (value: number) => void;
   showPinToggle?: boolean; pinned?: boolean; onTogglePin?: () => void;
+  /** Feature entries injected by the room (activities, tools) into the More menu. */
+  moreItems?: MoreMenuItem[];
+}
+
+export interface MoreMenuItem {
+  key: string;
+  label: string;
+  secondary?: string;
+  icon: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  /** Keep the menu open after clicking (for in-place toggles). */
+  keepOpen?: boolean;
 }
 
 // One round control button. `variant` drives the Meet-style color states.
@@ -141,6 +154,7 @@ export default function ControlBar({
   micGain = 1, onMicGainChange,
   outputVolume = 1, onOutputVolumeChange,
   showPinToggle = false, pinned = false, onTogglePin,
+  moreItems = [],
 }: ControlBarProps) {
   const isMobile = useMediaQuery((t) => t.breakpoints.down('sm'));
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
@@ -455,6 +469,17 @@ export default function ControlBar({
           </MenuItem>
         )}
         {isMobile && <Divider />}
+        {moreItems.map((item) => (
+          <MenuItem
+            key={item.key}
+            disabled={item.disabled}
+            onClick={() => { if (!item.keepOpen) closeMore(); item.onClick(); }}
+          >
+            <ListItemIcon>{item.icon}</ListItemIcon>
+            <ListItemText primary={item.label} secondary={item.secondary} />
+          </MenuItem>
+        ))}
+        {moreItems.length > 0 && <Divider />}
         <MenuItem onClick={() => { closeMore(); onCopyLink(); }}>
           <ListItemIcon><ContentCopyIcon fontSize="small" /></ListItemIcon>
           <ListItemText>Copy meeting link</ListItemText>

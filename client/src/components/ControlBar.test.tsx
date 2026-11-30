@@ -403,4 +403,16 @@ describe('ControlBar', () => {
       expect(screen.getByRole('status')).toHaveTextContent('Presenting your screen');
     });
   });
+
+  describe('extra More-menu items', () => {
+    it('renders injected items and invokes their handler', () => {
+      const onClick = vi.fn();
+      renderBar({ moreItems: [{ key: 'shortcuts', label: 'Keyboard shortcuts', icon: null, onClick }] });
+
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /keyboard shortcuts/i }));
+
+      expect(onClick).toHaveBeenCalledTimes(1);
+    });
+  });
 });

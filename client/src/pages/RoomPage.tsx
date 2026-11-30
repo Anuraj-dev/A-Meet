@@ -8,6 +8,7 @@ import {
 import type { TypographyProps } from '@mui/material';
 import {
   ContentCopy as ContentCopyIcon,
+  Keyboard as KeyboardIcon,
   NavigateBefore as NavigateBeforeIcon,
   NavigateNext as NavigateNextIcon,
   PeopleAlt as PeopleAltIcon,
@@ -24,6 +25,8 @@ import { useReactions } from '../hooks/useReactions';
 import { useHostModeration } from '../hooks/useHostModeration';
 import { useRoomLayout } from '../hooks/useRoomLayout';
 import { useScreenShare } from '../hooks/useScreenShare';
+import { useCallShortcuts } from '../hooks/useCallShortcuts';
+import ShortcutsDialog from '../components/ShortcutsDialog';
 import VideoTile from '../components/VideoTile';
 import RemoteAudio from '../components/RemoteAudio';
 import RtcStatsOverlay from '../components/RtcStatsOverlay';
@@ -130,6 +133,7 @@ export default function RoomPage() {
   const [soundEnabled, setSoundEnabled] = useState(() => isSoundEnabled());
   const [isHost, setIsHost] = useState(false);
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // Bottom-left transient flashes: join/leave, chat previews, copy confirmation.
   const [notes, setNotes] = useState<RoomNotificationNote[]>([]);
   const noteIdRef = useRef(0);
@@ -584,6 +588,20 @@ export default function RoomPage() {
       pushNote({ kind: 'event', variant: 'info', text: "Couldn't open the mini player" }),
     );
   };
+
+  useCallShortcuts({
+    audioOn: localAudioOn,
+    onToggleAudio: () => { if (hasMic) handleToggleAudio(); },
+    onToggleVideo: handleToggleVideo,
+    onToggleChat: handleToggleChat,
+    onTogglePeople: handleTogglePeople,
+    onToggleHand: handleToggleHand,
+    onShowHelp: () => setShortcutsOpen(true),
+  });
+
+  const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
+    { key: 'shortcuts', label: 'Keyboard shortcuts', icon: <KeyboardIcon fontSize="small" />, onClick: () => setShortcutsOpen(true) },
+  ];
 
   async function handleCopyLink() {
     const link = `${window.location.origin}/lobby/${roomId}`;
@@ -1404,6 +1422,7 @@ export default function RoomPage() {
               micGain={micGain} onMicGainChange={setMicGain}
               outputVolume={outputVolume} onOutputVolumeChange={setOutputVolume}
               showPinToggle={hasScreen} pinned={controlsPinned} onTogglePin={() => setControlsPinned((v) => !v)}
+              moreItems={moreItems}
             />
           </Box>
 
@@ -1458,6 +1477,8 @@ export default function RoomPage() {
           onClose={() => setActivePanel(null)}
         />
       </Box>
+
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       {/* Meeting-ended snackbar */}
       <Snackbar open={meetingEndedSnack} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
