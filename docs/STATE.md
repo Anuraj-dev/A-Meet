@@ -10,10 +10,14 @@
   hold-Space push-to-talk; polls + audience Q&A (Activities panel); shared whiteboard; meeting
   clock + per-person talk time; local recording with room-wide REC indicator; AI meeting notes
   (Groq, admin-triggered); raised-hand queue + host lower hand(s); meeting lock + ask-to-join;
-  background blur (MediaPipe, self-hosted). Also: npm audit fix (main's audit gate was red) and
+  background blur + virtual backgrounds (MediaPipe, self-hosted); private chat messages;
+  breakout rooms; attendance CSV; connection-quality indicator. Real-SFU E2E now also covers
+  connection quality, host lower-hands and a remote peer receiving a virtual background.
+  Also: npm audit fix (main's audit gate was red) and
   restored the TURN-over-TLS README section (coturn doc test was red on main).
-  Next candidates: breakout rooms, private messages, virtual backgrounds (image), persistent
-  meeting notes/recaps in Mongo, live captions UI is intentionally NOT coming back (decision).
+  Next candidates: chat reactions/pins, PWA install, noise-cancellation toggle, dial-in is out
+  of scope. Live captions UI is intentionally NOT coming back (decision); transcripts stay
+  ephemeral (no Mongo recaps) by the same privacy decision.
 - **Chat + transcription rework: COMPLETE.** All six tickets #192–#197 merged and closed
   (PRs #205, #198, #199, #200, #207, #208); prod backend deployed and healthy on the chat-
   contract build, client ships via Vercel. Benchmark artifact with per-model routing verdicts:
@@ -99,6 +103,9 @@
   server restart clears it and re-opens locked rooms. Intentional for now.
 - **Poll/Q&A broadcasts are per-recipient** (`getRoomSockets` fan-out) — never `io.to(room)`
   a PollDto/QuestionDto, it would leak `myVote`/`mine`.
+- **Camera producers use `stopTracks: false`** — mediasoup's replaceTrack would otherwise stop
+  the raw camera when a background effect swaps tracks (froze remote video). Never remove it.
+- **Breakout rooms are real Room docs** with `parentRoomId`; closing sets them `active:false`.
 - **`useHandQueue` uses arrival sequence numbers, not `Date.now()`** — render must stay pure
   (react-hooks/purity lint).
 
