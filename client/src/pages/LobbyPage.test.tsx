@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,15 +26,20 @@ vi.mock('../services/sounds', () => ({ playSound: vi.fn() }));
 // Knock-to-join socket: admits by default; tests can switch it to "waiting".
 const knock = vi.hoisted(() => {
   const handlers: Record<string, Array<(p: unknown) => void>> = {};
-  const state = { ack: { ok: true, status: 'admitted' } as unknown };
+  const state = { ack: { ok: true, status: 'admitted' } as unknown, pending: [] as Array<(err: unknown, r: unknown) => void> };
   const socket = {
     connected: false,
     connect: () => { socket.connected = true; },
     disconnect: () => { socket.connected = false; },
     on: (e: string, fn: (p: unknown) => void) => { (handlers[e] ||= []).push(fn); },
     off: (e: string, fn: (p: unknown) => void) => { handlers[e] = (handlers[e] || []).filter((h) => h !== fn); },
-    emit: () => {},
-    timeout: () => ({ emit: (_e: string, _p: unknown, cb: (err: unknown, r: unknown) => void) => cb(null, state.ack) }),
+    emit: vi.fn(),
+    timeout: () => ({
+      emit: (_e: string, _p: unknown, cb: (err: unknown, r: unknown) => void) => {
+        if (state.ack === 'defer') { state.pending.push(cb); return; }
+        cb(null, state.ack);
+      },
+    }),
   };
   return { socket, state, fire: (e: string, p: unknown) => (handlers[e] || []).forEach((fn) => fn(p)) };
 });
@@ -116,6 +121,8 @@ beforeEach(() => {
   // Remembered devices persist in localStorage; isolate every test.
   try { localStorage.clear(); } catch { /* jsdom */ }
   vi.clearAllMocks();
+  knock.state.ack = { ok: true, status: 'admitted' };
+  knock.state.pending = [];
   Object.defineProperty(navigator, 'mediaDevices', {
     value: { getUserMedia, enumerateDevices },
     configurable: true,
@@ -289,6 +296,38 @@ describe('LobbyPage — locked meetings', () => {
 
     expect(await screen.findByText(/denied your request/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ask again/i })).toBeInTheDocument();
+  });
+});
+
+describe('LobbyPage — leaving while asking to join', () => {
+  it('does not enter the room when a late admission arrives after Leave', async () => {
+    mockDeviceSet();
+    knock.state.ack = 'defer';
+    knock.state.pending = [];
+    renderLobby();
+    await screen.findByText('Cam One');
+
+    fireEvent.click(screen.getByRole('button', { name: /Join now/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Leave$/i }));
+    act(() => knock.state.pending[0](null, { ok: true, status: 'admitted' }));
+
+    expect(navigateMock).toHaveBeenCalledWith('/');
+    expect(navigateMock).not.toHaveBeenCalledWith(`/room/${ROOM_ID}`, expect.anything());
+  });
+
+  it('withdraws a waiting request from the host\'s list on Leave', async () => {
+    mockDeviceSet();
+    knock.state.ack = { ok: true, status: 'waiting' };
+    renderLobby();
+    await screen.findByText('Cam One');
+
+    fireEvent.click(screen.getByRole('button', { name: /Join now/i }));
+    await screen.findByText(/asking to be let in/i);
+    fireEvent.click(screen.getByRole('button', { name: /^Leave$/i }));
+
+    expect(knock.socket.emit).toHaveBeenCalledWith('knock-cancel');
+    knock.fire('knock-result', { admitted: true });
+    expect(navigateMock).not.toHaveBeenCalledWith(`/room/${ROOM_ID}`, expect.anything());
   });
 });
 

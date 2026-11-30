@@ -542,7 +542,7 @@ export default function LobbyPage() {
 
             <Button
               fullWidth
-              onClick={() => navigate('/')}
+              onClick={() => { knock.withdraw(); navigate('/'); }}
               sx={{
                 bgcolor: DK.surface,
                 border: `1.5px solid ${DK.line2}`,
