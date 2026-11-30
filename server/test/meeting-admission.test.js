@@ -101,6 +101,11 @@ describe('breakout rooms are entered through the parent', () => {
     expect(await decide(CHILD, 'u-1')).toEqual({ ok: true });
   });
 
+  it('a non-admin may enter only the breakout they are assigned to', async () => {
+    expect(await decide(OTHER_CHILD, 'u-1')).toEqual({ ok: false, reason: 'locked' });
+    expect(await decide(CHILD, 'u-unassigned')).toEqual({ ok: false, reason: 'locked' });
+  });
+
   it('the parent admin may always join', async () => {
     setLocked(MAIN, true, []);
     expect(await decide(CHILD, HOST)).toEqual({ ok: true });

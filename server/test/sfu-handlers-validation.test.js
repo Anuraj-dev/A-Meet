@@ -199,7 +199,7 @@ describe('SFU admission', () => {
     };
     Room.findOne.mockImplementation(({ roomId }) => roomQuery(docs[roomId] ?? null));
     getOrCreateRoom.mockResolvedValue(makeRoom());
-    openBreakouts(PARENT, [{ roomId: ROOM, name: 'Room 1' }], {});
+    openBreakouts(PARENT, [{ roomId: ROOM, name: 'Room 1' }], { 'user-1': ROOM });
     setLocked(PARENT, true, []);
 
     const { handlers } = setup();
