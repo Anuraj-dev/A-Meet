@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { maskToAlpha } from './background-blur';
 
 describe('maskToAlpha', () => {
@@ -47,5 +47,96 @@ describe('BACKGROUND_PRESETS', () => {
     }) as unknown as CanvasRenderingContext2D;
     for (const p of BACKGROUND_PRESETS) p.paint(ctx, 640, 360);
     expect(calls.length).toBeGreaterThan(0);
+  });
+});
+
+// ── Frame pipeline (insertable streams path) ────────────────────────────────
+const seg = vi.hoisted(() => ({ result: null as null | (() => unknown) }));
+vi.mock('@mediapipe/tasks-vision', () => ({
+  FilesetResolver: { forVisionTasks: async () => ({}) },
+  ImageSegmenter: {
+    createFromOptions: async () => ({
+      segmentForVideo: () => {
+        if (!seg.result) throw new Error('segmentation failed');
+        return seg.result();
+      },
+    }),
+  },
+}));
+
+describe('createBackgroundEffect frame pipeline', () => {
+  const W = window as unknown as Record<string, unknown>;
+  const G = globalThis as unknown as Record<string, unknown>;
+  const saved: Record<string, unknown> = {};
+  let emitted: Array<{ source: unknown }>;
+  let cameraFrames: ReadableStreamDefaultController<unknown>;
+
+  beforeEach(() => {
+    emitted = [];
+    for (const k of ['MediaStreamTrackProcessor', 'MediaStreamTrackGenerator']) saved[k] = W[k];
+    for (const k of ['VideoFrame', 'OffscreenCanvas']) saved[k] = G[k];
+    const ctx = { drawImage: () => {}, putImageData: () => {}, filter: 'none', globalCompositeOperation: 'source-over', imageSmoothingEnabled: true };
+    G.OffscreenCanvas = class { width: number; height: number; constructor(w: number, h: number) { this.width = w; this.height = h; } getContext() { return ctx; } };
+    G.VideoFrame = class { source: unknown; constructor(source: unknown) { this.source = source; } close() {} };
+    W.MediaStreamTrackProcessor = class {
+      readable = new ReadableStream({ start: (c) => { cameraFrames = c; } });
+    };
+    W.MediaStreamTrackGenerator = class {
+      writable = new WritableStream({ write: (frame: { source: unknown }) => { emitted.push(frame); } });
+      stop() {}
+    };
+  });
+  afterEach(() => {
+    for (const k of ['MediaStreamTrackProcessor', 'MediaStreamTrackGenerator']) W[k] = saved[k];
+    for (const k of ['VideoFrame', 'OffscreenCanvas']) G[k] = saved[k];
+    seg.result = null;
+  });
+
+  const cameraFrame = () => ({ displayWidth: 64, displayHeight: 48, timestamp: 1, close: () => {} });
+  const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
+
+  it('never sends a raw camera frame when segmentation throws', async () => {
+    const { createBackgroundEffect } = await import('./background-blur');
+    const effect = await createBackgroundEffect({ mode: 'blur' });
+    effect.apply({} as MediaStreamTrack);
+    seg.result = null; // segmenter throws
+
+    cameraFrames.enqueue(cameraFrame());
+    await flush();
+
+    expect(emitted).toHaveLength(0);
+    effect.detach();
+  });
+
+  it('never sends a raw camera frame when segmentation returns no mask', async () => {
+    const { createBackgroundEffect } = await import('./background-blur');
+    const effect = await createBackgroundEffect({ mode: 'blur' });
+    effect.apply({} as MediaStreamTrack);
+    seg.result = () => ({ confidenceMasks: [], close: () => {} });
+
+    cameraFrames.enqueue(cameraFrame());
+    await flush();
+
+    expect(emitted).toHaveLength(0);
+    effect.detach();
+  });
+
+  it('sends the composited frame when segmentation succeeds', async () => {
+    const { createBackgroundEffect } = await import('./background-blur');
+    const effect = await createBackgroundEffect({ mode: 'blur' });
+    effect.apply({} as MediaStreamTrack);
+    seg.result = () => ({
+      confidenceMasks: [{ width: 2, height: 2, getAsFloat32Array: () => new Float32Array(4) }],
+      close: () => {},
+    });
+    const OrigImageData = G.ImageData;
+    G.ImageData = class { data: Uint8ClampedArray; constructor(w: number, h: number) { this.data = new Uint8ClampedArray(w * h * 4); } };
+
+    cameraFrames.enqueue(cameraFrame());
+    await flush();
+    G.ImageData = OrigImageData;
+
+    expect(emitted).toHaveLength(1);
+    effect.detach();
   });
 });

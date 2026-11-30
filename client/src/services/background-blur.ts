@@ -224,7 +224,10 @@ function insertablePipeline(raw: MediaStreamTrack, segmenter: Segmenter, opts: B
       }
       const source = input as unknown as CanvasImageSource & TexImageSource;
       const ok = (() => { try { return comp.draw(source, w, h); } catch { return false; } })();
-      controller.enqueue(new VideoFrame((ok ? comp.canvas : input) as OffscreenCanvas, { timestamp }));
+      // A failed or maskless segmentation drops the frame: the receiver keeps
+      // the last processed frame. Never fall back to the raw camera image —
+      // that would expose the room behind the user while an effect is selected.
+      if (ok) controller.enqueue(new VideoFrame(comp.canvas as OffscreenCanvas, { timestamp }));
     },
   });
   processor.readable.pipeThrough(transform, { signal: abort.signal }).pipeTo(generator.writable, { signal: abort.signal }).catch(() => {});
