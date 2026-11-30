@@ -167,15 +167,15 @@ export interface SummaryClientToServerEvents {
 }
 
 // ---- Meeting lock / knock-to-join ----------------------------------------
-export interface KnockDto { socketId: string; user: { id: string; name: string; avatar?: string }; since: number }
-export type KnockAck = SocketAck<{ ok: true; status: 'admitted' | 'waiting' }>;
+export interface KnockDto { socketId: string; requestId: string; user: { id: string; name: string; avatar?: string }; since: number }
+export type KnockAck = SocketAck<{ ok: true; status: 'admitted' } | { ok: true; status: 'waiting'; requestId: string }>;
 
 export interface AccessServerToClientEvents {
   'room-lock-state': (payload: { locked: boolean }) => void;
   /** Admins only: everyone currently waiting to be let in. */
   'knock-pending': (knocks: KnockDto[]) => void;
   /** To a knocker: the admin's answer. */
-  'knock-result': (payload: { admitted: boolean; roomId?: string }) => void;
+  'knock-result': (payload: { admitted: boolean; roomId: string; requestId: string }) => void;
   /**
    * join-room refused: the meeting is locked and you weren't admitted, it
    * doesn't exist, it has ended (or its breakout session closed), or the
@@ -186,8 +186,8 @@ export interface AccessServerToClientEvents {
 export interface AccessClientToServerEvents {
   'room-lock': (payload: { locked: boolean }, callback: (response: SocketAck<{ ok: true }>) => void) => void;
   'knock': (payload: { roomId: string }, callback: (response: KnockAck) => void) => void;
-  'knock-cancel': () => void;
-  'knock-respond': (payload: { socketId: string; admit: boolean }, callback: (response: SocketAck<{ ok: true }>) => void) => void;
+  'knock-cancel': (payload?: { requestId?: string }) => void;
+  'knock-respond': (payload: { socketId: string; requestId: string; admit: boolean }, callback: (response: SocketAck<{ ok: true }>) => void) => void;
 }
 
 // ---- Breakout rooms ------------------------------------------------------------
