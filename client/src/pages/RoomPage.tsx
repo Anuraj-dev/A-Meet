@@ -60,7 +60,7 @@ import BackgroundPicker from '../components/BackgroundPicker';
 import {
   BACKGROUND_PREF_KEY, LEGACY_BLUR_KEY, parseBackgroundChoice, type BackgroundChoice,
 } from '../utils/background-choice';
-import KnockRequests from '../components/KnockRequests';
+import KnockRequests, { type KnockAnswer } from '../components/KnockRequests';
 import HostToolsDialog from '../components/HostToolsDialog';
 import SettingsDialog from '../components/SettingsDialog';
 import BreakoutDialog from '../components/BreakoutDialog';
@@ -279,8 +279,8 @@ export default function RoomPage() {
   useEffect(() => {
     const onLock = ({ locked }: { locked: boolean }) => setRoomLocked(locked);
     const onKnocks = (list: KnockDto[]) => {
-      if (list.some((k) => !knockIdsRef.current.has(k.socketId))) playSound('knock');
-      knockIdsRef.current = new Set(list.map((k) => k.socketId));
+      if (list.some((k) => !knockIdsRef.current.has(k.requestId))) playSound('knock');
+      knockIdsRef.current = new Set(list.map((k) => k.requestId));
       setKnocks(list);
     };
     const onDenied = () => navigate(`/lobby/${roomId}`, { replace: true });
@@ -293,19 +293,22 @@ export default function RoomPage() {
       socket.off('join-denied', onDenied);
     };
   }, [navigate, roomId]);
-  // Resolves true once the server confirms; the row stays listed until then.
-  const respondToKnock = (socketId: string, admit: boolean) => new Promise<boolean>((resolve) => {
-    socket.timeout(8000).emit('knock-respond', { socketId, admit }, (err, response) => {
+  // Settles once the server confirms; the row stays listed until then. A
+  // rate-limited answer comes back with its wait so the card can send it again.
+  const respondToKnock = (knock: KnockDto, admit: boolean) => new Promise<KnockAnswer>((resolve) => {
+    const { socketId, requestId } = knock;
+    socket.timeout(8000).emit('knock-respond', { socketId, requestId, admit }, (err, response) => {
       if (err || !response) {
         pushNote({ kind: 'event', variant: 'info', text: "Couldn't reach the server — try again" });
-        return resolve(false);
+        return resolve({ ok: false });
       }
       if ('error' in response && response.error) {
+        if (typeof response.retryAfterMs === 'number') return resolve({ ok: false, retryAfterMs: response.retryAfterMs });
         pushNote({ kind: 'event', variant: 'info', text: response.error });
-        return resolve(false);
+        return resolve({ ok: false });
       }
-      setKnocks((prev) => prev.filter((k) => k.socketId !== socketId));
-      return resolve(true);
+      setKnocks((prev) => prev.filter((k) => k.requestId !== requestId));
+      return resolve({ ok: true });
     });
   });
   const toggleRoomLock = () => {
