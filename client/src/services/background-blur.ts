@@ -209,18 +209,22 @@ function insertablePipeline(raw: MediaStreamTrack, segmenter: Segmenter, opts: B
   const generator = new W.MediaStreamTrackGenerator({ kind: 'video' });
   const comp = createCompositor(segmenter, opts);
   const abort = new AbortController();
+  // Copy each camera frame onto our own canvas and close it at once: camera
+  // capture has a small frame pool, and any frame held downstream (e.g. inside
+  // the segmenter) stalls the camera. We only ever hand MediaPipe our canvas.
+  let input: OffscreenCanvas | null = null;
   const transform = new TransformStream<VideoFrame, VideoFrame>({
     transform(frame, controller) {
+      const w = frame.displayWidth; const h = frame.displayHeight; const timestamp = frame.timestamp;
+      if (!input || input.width !== w || input.height !== h) input = new OffscreenCanvas(w, h);
       try {
-        if (comp.draw(frame, frame.displayWidth, frame.displayHeight)) {
-          controller.enqueue(new VideoFrame(comp.canvas as OffscreenCanvas, { timestamp: frame.timestamp }));
-          frame.close();
-        } else {
-          controller.enqueue(frame);
-        }
-      } catch {
-        controller.enqueue(frame);
+        (input.getContext('2d') as OffscreenCanvasRenderingContext2D).drawImage(frame, 0, 0, w, h);
+      } finally {
+        frame.close();
       }
+      const source = input as unknown as CanvasImageSource & TexImageSource;
+      const ok = (() => { try { return comp.draw(source, w, h); } catch { return false; } })();
+      controller.enqueue(new VideoFrame((ok ? comp.canvas : input) as OffscreenCanvas, { timestamp }));
     },
   });
   processor.readable.pipeThrough(transform, { signal: abort.signal }).pipeTo(generator.writable, { signal: abort.signal }).catch(() => {});

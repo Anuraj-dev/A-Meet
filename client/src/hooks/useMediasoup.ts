@@ -321,6 +321,9 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
             encodings: CAM_VIDEO_ENCODINGS,
             codecOptions: CAM_VIDEO_CODEC_OPTIONS,
             appData: { source: 'camera', mediaTag: 'video' },
+            // Background effects swap raw/processed tracks via replaceTrack;
+            // we own camera track lifetimes, so mediasoup must not stop them.
+            stopTracks: false,
           });
           producersRef.current.set('video', producer);
           producer.on('transportclose', () => producersRef.current.delete('video'));
@@ -809,6 +812,7 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
           encodings: CAM_VIDEO_ENCODINGS,
           codecOptions: CAM_VIDEO_CODEC_OPTIONS,
           appData: { source: 'camera', mediaTag: 'video' },
+          stopTracks: false,
         });
         producers.set('video', p);
         p.on('transportclose', () => producers.delete('video'));
@@ -1084,6 +1088,7 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       audioCtxRef.current = null;
 
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      releaseCamera();
       localStreamRef.current = null;
 
       setRemoteStreams({});
@@ -1094,7 +1099,7 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       setIsScreenSharing(false);
       setLocalScreenStream(null);
     };
-  }, [roomId, logSfuStage, outgoingVideo]);
+  }, [roomId, logSfuStage, outgoingVideo, releaseCamera]);
 
   // Dev-only WebRTC diagnostics: poll each consumer's inbound-rtp stats so the
   // overlay can show packet loss, jitter, bitrate and FEC — the concrete signal

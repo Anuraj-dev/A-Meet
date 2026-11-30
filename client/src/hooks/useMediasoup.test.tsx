@@ -712,6 +712,24 @@ describe('useMediasoup', () => {
       expect(video.replaceTrack).toHaveBeenCalledWith({ track: processed });
     });
 
+    it('produces the camera without letting mediasoup stop tracks on replaceTrack (effects swap tracks)', async () => {
+      mount();
+      await waitForSetup();
+      const videoProduce = H.sendTransports[0].produce.mock.calls.find(([o]: any) => o.appData?.mediaTag === 'video');
+      expect(videoProduce[0].stopTracks).toBe(false);
+    });
+
+    it('releases the raw camera on unmount even while an effect is active', async () => {
+      const { result, unmount } = mount();
+      await waitForSetup();
+      const raw = result.current.localStream!.getVideoTracks()[0];
+      const { effect } = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(effect); });
+      unmount();
+      expect(raw.stop).toHaveBeenCalled();
+      expect(effect.detach).toHaveBeenCalled();
+    });
+
     it('removing the effect restores the raw camera and releases the pipeline', async () => {
       const { result } = mount();
       await waitForSetup();
