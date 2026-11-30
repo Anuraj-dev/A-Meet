@@ -59,6 +59,7 @@ const H = vi.hoisted(() => {
       produce: vi.fn(async ({ track, appData }: any) => { state.produced.push({ appData, track }); return makeProducer(appData); }),
       consume: vi.fn(async ({ id, producerId, kind }: any) => { const c = makeConsumer(id, producerId, kind); state.consumed.push(c); return c; }),
       close: vi.fn(),
+      getStats: vi.fn(async () => new Map([[`${direction}-stat`, { type: 'candidate-pair' }]])),
       _listeners: listeners,
     };
   }
@@ -749,6 +750,13 @@ describe('useMediasoup', () => {
       expect(effect.apply).toHaveBeenCalled();
       expect(result.current.localStream!.getVideoTracks()).toEqual([processed]);
     });
+  });
+
+  it('exposes send + receive transport stats for connection-quality monitoring', async () => {
+    const { result } = mount();
+    await waitForSetup();
+    const reports = await result.current.getConnectionStats();
+    expect(reports.map((r: any) => [...r.keys()][0]).sort()).toEqual(['recv-stat', 'send-stat']);
   });
 });
 

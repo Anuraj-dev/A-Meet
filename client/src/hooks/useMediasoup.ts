@@ -1134,7 +1134,18 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
     return () => clearInterval(id);
   }, []);
 
+  // Transport stats for the user-visible connection-quality indicator (prod too).
+  const getConnectionStats = useCallback(async () => {
+    const reports: RTCStatsReport[] = [];
+    for (const t of [sendTransportRef.current, recvTransportRef.current]) {
+      if (!t || t.connectionState === 'closed') continue;
+      try { reports.push(await t.getStats()); } catch { /* closing */ }
+    }
+    return reports;
+  }, []);
+
   return {
+    getConnectionStats,
     localStream,
     remoteStreams,
     remoteScreens,

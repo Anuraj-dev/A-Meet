@@ -46,6 +46,8 @@ import KnockRequests from '../components/KnockRequests';
 import BreakoutDialog from '../components/BreakoutDialog';
 import { useBreakouts } from '../hooks/useBreakouts';
 import { downloadAttendance } from '../utils/attendance-csv';
+import { useConnectionQuality } from '../hooks/useConnectionQuality';
+import ConnectionBars from '../components/ConnectionBars';
 import ActivitiesPanel from '../components/ActivitiesPanel';
 import { useWhiteboard } from '../hooks/useWhiteboard';
 import WhiteboardBoard from '../components/WhiteboardBoard';
@@ -348,8 +350,11 @@ export default function RoomPage() {
     micGain, setMicGain,
     handRaised, toggleHand,
     activeSpeaker, socketConnected, mediaRecovery, retryMedia, permissionDenied, rtcStats,
-    setVideoEffect,
+    setVideoEffect, getConnectionStats,
   } = useMediasoup(roomId, devices);
+  const connection = useConnectionQuality(getConnectionStats, {
+    onPoor: () => pushNote({ kind: 'event', variant: 'info', text: 'Your connection is unstable — try turning off your camera', duration: 8000 }),
+  });
 
   // Backgrounds & effects (lazy-loads the segmentation model on first use).
   const [background, setBackground] = useState<BackgroundChoice>(() => {
@@ -1624,6 +1629,7 @@ export default function RoomPage() {
               }}
             >
               <LiveClock variant="body2" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }} />
+              <ConnectionBars quality={connection.quality} sample={connection.sample} />
               {meetingStartedAt !== null && (
                 <MeetingTimer startedAt={meetingStartedAt} variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap', display: { xs: 'none', sm: 'block' } }} />
               )}
