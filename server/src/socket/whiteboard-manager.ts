@@ -5,7 +5,13 @@ import type { AuthUser } from '../types.js';
 // lifetime as polls/Q&A. Points are normalized and validated so a malicious
 // client can't bloat memory or paint off-board.
 
-interface Board { state: WbState; strokes: WbStroke[]; byId: Map<string, WbStroke> }
+interface Board {
+  state: WbState;
+  strokes: WbStroke[];
+  byId: Map<string, WbStroke>;
+  /** Points (x,y pairs) across every stroke — bounded by WB_LIMITS.maxPointsPerBoard. */
+  points: number;
+}
 
 const TOOLS: ReadonlySet<WbTool> = new Set(['pen', 'highlighter', 'eraser']);
 const COLOR = /^#[0-9a-f]{6}$/i;
@@ -14,7 +20,7 @@ const boards = new Map<string, Board>();
 function board(roomId: string): Board {
   let b = boards.get(roomId);
   if (!b) {
-    b = { state: { active: false, openedBy: null }, strokes: [], byId: new Map() };
+    b = { state: { active: false, openedBy: null }, strokes: [], byId: new Map(), points: 0 };
     boards.set(roomId, b);
   }
   return b;
@@ -22,6 +28,9 @@ function board(roomId: string): Board {
 
 export function openBoard(roomId: string, user: AuthUser): WbState {
   const b = board(roomId);
+  // Idempotent while open: the original opener keeps the board's controls
+  // (clear / close) until it is closed.
+  if (b.state.active) return b.state;
   b.state = { active: true, openedBy: { id: user.id, name: user.name } };
   return b.state;
 }
@@ -56,6 +65,8 @@ export function appendStroke(roomId: string, user: AuthUser, payload: unknown): 
   const clean = (points as number[]).map((p) => Math.round(Math.min(1, Math.max(0, p)) * 10000) / 10000);
 
   const b = board(roomId);
+  const added = clean.length / 2;
+  if (b.points + added > WB_LIMITS.maxPointsPerBoard) return { error: 'The board is full — clear it to keep drawing' };
   const existing = b.byId.get(id);
   if (existing) {
     if (existing.authorId !== user.id) return { error: 'Not your stroke' };
@@ -67,6 +78,7 @@ export function appendStroke(roomId: string, user: AuthUser, payload: unknown): 
     b.strokes.push(stroke);
     b.byId.set(id, stroke);
   }
+  b.points += added;
   return { chunk: { id, authorId: user.id, color: color.toLowerCase(), width, tool: tool as WbTool, points: clean } };
 }
 
@@ -78,6 +90,7 @@ export function undoLast(roomId: string, user: AuthUser): string[] {
     if (b.strokes[i].authorId === user.id) {
       const [removed] = b.strokes.splice(i, 1);
       b.byId.delete(removed.id);
+      b.points -= removed.points.length / 2;
       return [removed.id];
     }
   }
@@ -89,6 +102,7 @@ export function clearBoard(roomId: string) {
   if (!b) return;
   b.strokes = [];
   b.byId.clear();
+  b.points = 0;
 }
 
 export function resetBoard(roomId: string) {

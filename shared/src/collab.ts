@@ -85,6 +85,11 @@ export const WB_LIMITS = {
   maxPointsPerChunk: 256,
   maxPointsPerStroke: 4000,
   maxStrokes: 4000,
+  /**
+   * Aggregate budget across every stroke on one board. Each join ships the
+   * whole board, so this keeps a snapshot to a few MB however it is filled.
+   */
+  maxPointsPerBoard: 200_000,
   minWidth: 1,
   maxWidth: 48,
 } as const;

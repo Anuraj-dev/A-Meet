@@ -13,6 +13,8 @@ import { registerCollabHandlers, emitCollabSnapshot, clearCollabState, handleCol
 import { addUser, removeUser } from '../src/socket/room-manager.js';
 import { Room } from '../src/models/Room.js';
 import { isRoomAdmin } from '../src/rooms/room-admin.js';
+import { socketRateLimiter } from '../src/socket/rate-limit.js';
+import { env } from '../src/config/env.js';
 
 const ROOM = 'collab-room';
 const alice = { id: 'u-alice', name: 'Alice', avatar: '' };
@@ -46,6 +48,15 @@ beforeEach(() => {
   bobSock = makeSocket(bob, 's-bob');
   registerCollabHandlers(io, aliceSock);
   registerCollabHandlers(io, bobSock);
+  // The limiter is keyed per user and outlives each test: start every test
+  // with full buckets so the suite never trips it by accumulation.
+  for (const sock of [aliceSock, bobSock]) {
+    for (const bucket of ['chat', 'signaling']) {
+      Object.assign(socketRateLimiter.getState(sock, bucket), {
+        tokens: env.rateLimit.socket[bucket].capacity, violations: 0,
+      });
+    }
+  }
   addUser(ROOM, 's-alice', alice);
   addUser(ROOM, 's-bob', bob);
 });
@@ -144,6 +155,14 @@ describe('whiteboard over sockets', () => {
     const ack = await call(bobSock, 'wb-open', {});
     expect(ack.ok).toBe(true);
     expect(sentTo(ROOM, 'wb-state')).toEqual([{ active: true, openedBy: { id: 'u-bob', name: 'Bob' } }]);
+  });
+
+  it('reopening an active board does not hand its controls to a guest', async () => {
+    await call(aliceSock, 'wb-open', {});
+    expect((await call(bobSock, 'wb-open', {})).ok).toBe(true);
+    expect(sentTo(ROOM, 'wb-state').at(-1)).toEqual({ active: true, openedBy: { id: 'u-alice', name: 'Alice' } });
+    expect((await call(bobSock, 'wb-clear', {})).error).toMatch(/admin|opened/i);
+    expect((await call(bobSock, 'wb-close', {})).error).toMatch(/admin|opened/i);
   });
 
   it('only the opener or admin closes it for everyone', async () => {
