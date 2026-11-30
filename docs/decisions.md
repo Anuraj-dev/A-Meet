@@ -201,3 +201,38 @@ removed them, so the EC2 disk filled after ~a month and a deploy died mid-pull (
 `prune -af` runs pre-pull in deploy + rollback: the running last-good container pins its image
 through the prune, so the rollback target survives by construction. Rejected: out-of-band
 cron cleanup (fix belongs in the path that creates the garbage).
+
+## 2026-11-29 — In-call collaboration is server-authoritative, in-memory, per-recipient tailored
+**Why:** Polls, Q&A, whiteboard, recording presence, AI notes and the meeting lock live in
+server memory beside the transcript and share its lifetime (6h after the room empties). Every
+poll/Q&A broadcast is rendered per recipient socket (`myVote`, `upvotedByMe`, `mine`), so a
+user's private choices never reach peers and anonymous items carry no author at all. Rejected:
+MongoDB persistence (meetings are ephemeral; no product need yet) and client-side tallies
+(clients can't be trusted with anonymity or vote integrity).
+
+## 2026-11-29 — Whiteboard strokes are normalized, validated and owned server-side
+**Why:** Points are clamped to a 16:9 board in [0,1], rounded, capped per chunk/stroke/board,
+and the server stamps authorship; undo removes only the caller's own last stroke; only the
+opener or admin may clear/stop. Drawing rides the `signaling` rate bucket (~25 chunks/s) with
+no ack. Rejected: CRDT/Yjs (overkill for append-only strokes).
+
+## 2026-11-29 — Recording is local (tab capture) with a room-wide REC indicator
+**Why:** Server-side recording would need a mediasoup PlainTransport → ffmpeg pipeline and
+storage. Tab capture records exactly what the recorder sees (tiles, screens, whiteboard) with
+tab audio + own mic, costs nothing server-side, and never uploads. Consent: the server tracks
+who is recording and everyone sees a REC chip + toast.
+
+## 2026-11-29 — AI notes are admin-triggered, cached and de-duplicated
+**Why:** Model calls cost money. Only the meeting admin may generate; results are cached until
+the transcript grows, concurrent requests share one call, and the notes broadcast to everyone.
+
+## 2026-11-29 — Meeting lock is enforced at join-room AND the SFU entry point
+**Why:** The lobby's ask-to-join UI is convenience; the security boundary is the server.
+Locking admits everyone already present; unlocking admits everyone waiting. In-memory, so a
+restart re-opens rooms (fails toward availability).
+
+## 2026-11-29 — Background blur is self-hosted and lazy
+**Why:** MediaPipe's 14.6 MB vision wasm is served from our own origin by a Vite plugin (copied
+from node_modules at build, never committed) and the 250 KB selfie model lives in
+`client/public/models`; both load only when someone turns blur on. Insertable streams on
+Chromium so blur keeps running in background tabs. Rejected: third-party CDN at runtime.

@@ -1,10 +1,19 @@
 # A-Meet — State
 
 > Google Meet clone (MERN + TypeScript strict + Material UI + Socket.io + mediasoup SFU), built in
-> staged milestones as a learning/portfolio project. · Last checkpoint: 2026-07-30
+> staged milestones as a learning/portfolio project. · Last checkpoint: 2026-11-29
 
 ## 🚧 In progress / next
 
+- **2026-11-29 "beyond Meet" feature run — on branch `claude/dazzling-archimedes-l97tap`, not
+  yet merged/deployed.** Shipped (each with unit + two-browser E2E): keyboard shortcuts +
+  hold-Space push-to-talk; polls + audience Q&A (Activities panel); shared whiteboard; meeting
+  clock + per-person talk time; local recording with room-wide REC indicator; AI meeting notes
+  (Groq, admin-triggered); raised-hand queue + host lower hand(s); meeting lock + ask-to-join;
+  background blur (MediaPipe, self-hosted). Also: npm audit fix (main's audit gate was red) and
+  restored the TURN-over-TLS README section (coturn doc test was red on main).
+  Next candidates: breakout rooms, private messages, virtual backgrounds (image), persistent
+  meeting notes/recaps in Mongo, live captions UI is intentionally NOT coming back (decision).
 - **Chat + transcription rework: COMPLETE.** All six tickets #192–#197 merged and closed
   (PRs #205, #198, #199, #200, #207, #208); prod backend deployed and healthy on the chat-
   contract build, client ships via Vercel. Benchmark artifact with per-model routing verdicts:
@@ -37,11 +46,17 @@
 
 ## Architecture map
 
-- `client/src/` — React+Vite+MUI strict TS. Chat (bubbles, copy, collapse, linkify)
+- `client/src/` — React+Vite+MUI strict TS. New-feature hooks: `useCallShortcuts`,
+  `useCollab`, `useWhiteboard`, `useTalkTime`, `useRecorder`, `useHandQueue`, `useKnock`;
+  blur `services/background-blur.ts` (+ `VideoEffect` / `setVideoEffect` in useMediasoup);
+  MediaPipe wasm served by the Vite plugin in `client/vite.config.js`. Chat (bubbles, copy, collapse, linkify)
   `components/ChatPanel.tsx`; composer/send state `pages/RoomPage.tsx`; transcript panel
   (finals-only) `components/TranscriptPanel.tsx`; room UI `components/room/`; SFU hooks `hooks/`.
 - `server/src/` — Express + Socket.io + mediasoup. Chat + transcript socket handlers
-  `socket/handlers.ts`; rate limiting `socket/rate-limit.ts`; transcript store
+  `socket/handlers.ts`; polls/Q&A/whiteboard/recording presence `socket/collab-handlers.ts`
+  (+ `poll-manager`, `qa-manager`, `whiteboard-manager`); AI notes `socket/summary-handlers.ts`
+  + `transcription/meeting-summarizer.ts`; lock/knock `socket/access-handlers.ts` +
+  `rooms/room-access.ts`; rate limiting `socket/rate-limit.ts`; transcript store
   `socket/transcript-manager.ts`; SFU `socket/sfu-handlers.ts`; transcription `transcription/`.
 - `shared/src/` — `@a-meet/contracts` (chat ack union + transcript events in `events.ts`).
 - `bot/src/` — discord.js bot workspace.
@@ -75,6 +90,17 @@
 - **Host mute is consent-based** — server-side producer pause, no force-unmute.
 
 ## Gotchas (don't re-break these)
+
+- **Running server tests / E2E in a sandbox that blocks fastdl.mongodb.org:** pull `mongo:7`
+  with Docker, `docker cp` its `/usr/bin/mongod` out, and set `MONGOMS_SYSTEM_BINARY` to it.
+  If the pinned Playwright can't find its browser, point `launchOptions.executablePath` at the
+  preinstalled Chromium via a local (untracked) config override.
+- **Collab state is in-memory** (polls, Q&A, whiteboard, recorders, AI notes, lock/knocks): a
+  server restart clears it and re-opens locked rooms. Intentional for now.
+- **Poll/Q&A broadcasts are per-recipient** (`getRoomSockets` fan-out) — never `io.to(room)`
+  a PollDto/QuestionDto, it would leak `myVote`/`mine`.
+- **`useHandQueue` uses arrival sequence numbers, not `Date.now()`** — render must stay pure
+  (react-hooks/purity lint).
 
 - **A PR with merge conflicts (CONFLICTING/DIRTY) triggers NO GitHub Actions at all** —
   `pull_request` workflows build the merge commit, which doesn't exist. Checks silently show

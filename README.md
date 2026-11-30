@@ -19,7 +19,7 @@
   <a href="#deployment">Deployment</a>
 </p>
 
-A-Meet is a video call app. You sign in with Google, click "New meeting", and send the link. Everyone who opens the link signs in, waits in the lobby, and joins the room. The room has camera and microphone controls, screen share with optional tab audio, chat, emoji reactions, raise hand, a Picture-in-Picture mini player, and a shared transcript.
+A-Meet is a video call app. You sign in with Google, click "New meeting", and send the link. Everyone who opens the link signs in, waits in the lobby, and joins the room. The room has camera and microphone controls with background blur, screen share with optional tab audio, chat, emoji reactions, a raised-hand queue, live polls, audience Q&A, a shared whiteboard, local recording, a Picture-in-Picture mini player, a shared transcript with AI meeting notes, and a meeting lock with ask-to-join.
 
 The API server is Express and Socket.io. It starts mediasoup worker subprocesses for the media, so audio and video pass through the machine you run it on. You need MongoDB, a Google OAuth client, and a JWT secret. Transcription also needs Deepgram and Groq API keys. Without a Deepgram key, the server logs a warning and transcription stays unavailable.
 
@@ -32,6 +32,15 @@ The API server is Express and Socket.io. It starts mediasoup worker subprocesses
 - **Admin controls.** The meeting admin can mute one participant or everyone, remove a participant, spotlight a speaker, and end the meeting. Muting pauses the participant's producer on the server. Nobody is switched back on. A muted participant can only ask to unmute.
 - **In-call audio and video tools.** Each participant has a volume slider, and the call has a master output volume. Mic gain runs through a GainNode, and a speaking ring follows an AnalyserNode. The chat panel has an unread badge, reactions float over the call, and the layout chooser switches between auto, tiled, spotlight and sidebar.
 - **Picture-in-Picture and structured logs.** Auto Picture-in-Picture opens a mini player when the tab is hidden and closes it when you come back. The app draws all camera tiles onto a canvas and sends that canvas to a hidden video element, so it works only in Chromium-based browsers. The server writes Pino JSON logs with fields such as `roomId` and `socketId`. `/api/health` reports liveness, and `/api/health/ready` returns 503 when MongoDB is down or a mediasoup worker has died.
+
+- **Polls and audience Q&A.** The Activities panel holds live polls (2 to 10 options, optional anonymous voting, results update as people vote) and a Q&A board (ask anonymously, upvote, and the admin pins or marks questions answered). The server keeps them in memory with the room and sends each person their own view, so nobody sees who you voted for on an anonymous poll.
+- **A shared whiteboard.** Anyone can start a whiteboard from the More menu. It takes over the stage for everyone, with the cameras in a side rail, and each person can hide it for themselves. It has a pen, highlighter and eraser, seven colours, four sizes, per-person undo (Ctrl+Z) and PNG download. The server validates every stroke.
+- **AI meeting notes.** The admin can turn the shared transcript into a summary, key points, decisions and action items with owners, through the same Groq account as transcription. Everyone sees the notes, can copy them as Markdown, and gets them at the top of the transcript download.
+- **Local recording.** Record meeting saves the meeting tab, with everyone's audio and your microphone, to your own computer as a WebM file. Nothing is uploaded. Everyone in the call sees a REC badge and a notice while anyone records.
+- **Background blur.** MediaPipe selfie segmentation blurs your background before the camera leaves your browser. The model and wasm load from the app's own origin the first time you turn it on, and the choice is remembered.
+- **Meeting lock and ask to join.** The admin can lock a meeting. People already in the call stay; newcomers ask to join from the lobby, and the admin admits or denies them from a pop-up. The server enforces the lock for presence and for media.
+- **Meet-style keyboard shortcuts.** Ctrl+D toggles the microphone, Ctrl+E the camera, Ctrl+Alt+C chat, Ctrl+Alt+P people, Ctrl+Alt+H raise hand, and ? lists them all. Hold Space to talk while muted.
+- **Meeting clock, talk time and a raised-hand queue.** The header shows how long the meeting has run. The People panel shows how long each person has spoken, numbers raised hands in the order they went up, and lets the admin lower one hand or all of them.
 
 ## Running it locally
 
@@ -106,6 +115,7 @@ The server reads `server/.env`, and the client reads `client/.env`. The server e
 | `DEEPGRAM_TRANSCRIPTION_MODEL` | `nova-3` | Deepgram model. |
 | `GROQ_TRANSCRIPTION_MODEL` | `whisper-large-v3` | Groq Whisper model. |
 | `GROQ_TRANSCRIPT_MERGE_MODEL` | `qwen/qwen3.6-27b` | Groq model that merges the two transcripts. |
+| `GROQ_SUMMARY_MODEL` | the merge model | Groq model that writes the AI meeting notes. |
 | `DISCORD_BOT_API_KEY` | empty | Shared key the Discord bot sends. Empty disables the integration. |
 | `DISCORD_LINK_TOKEN_TTL` | `10m` | Lifetime of the Discord account link token. |
 | `LOG_LEVEL` | `debug` in development, `info` in production | Pino log level. |
