@@ -423,6 +423,16 @@ describe('ControlBar', () => {
       expect(screen.getByLabelText('Presenting is turned off by the host')).toBeInTheDocument();
       expect(screen.getByLabelText('Reactions are turned off by the host')).toBeInTheDocument();
     });
+
+    it('disables the phone React tile when the host turns reactions off', () => {
+      isMobile = true;
+      const props = renderBar({ reactDisabledReason: 'Reactions are turned off by the host' });
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+      const react = screen.getByRole('menuitem', { name: /react/i });
+      expect(react).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(react);
+      expect(props.onReact).not.toHaveBeenCalled();
+    });
   });
 
 

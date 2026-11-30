@@ -73,6 +73,43 @@ describe('useReactions', () => {
     expect(socket.emit).toHaveBeenCalledWith('sfu-reaction', { emoji: '❤️' });
   });
 
+  describe('host permission', () => {
+    function setupGated(socket: any, allowed: boolean) {
+      const userRef = { current: { name: 'Me', avatar: 'me.png' } };
+      const peerStatesRef = { current: {} };
+      return renderHook(({ allowed: a }) => useReactions({ socket, userRef, peerStatesRef, allowed: a }), {
+        initialProps: { allowed },
+      });
+    }
+
+    it('does not send a reaction while the host has reactions off', () => {
+      const socket = makeSocket('me');
+      const { result } = setupGated(socket, false);
+      act(() => result.current.sendReaction('👍'));
+      expect(socket.emit).not.toHaveBeenCalledWith('sfu-reaction', expect.anything());
+    });
+
+    it('does not open the picker while reactions are off', () => {
+      const socket = makeSocket('me');
+      const { result } = setupGated(socket, false);
+      act(() => result.current.openPicker(document.body));
+      expect(result.current.pickerAnchor).toBeNull();
+    });
+
+    it('closes an open picker when the host turns reactions off, and keeps it closed after they come back', () => {
+      const socket = makeSocket('me');
+      const { result, rerender } = setupGated(socket, true);
+      act(() => result.current.openPicker(document.body));
+      expect(result.current.pickerAnchor).toBe(document.body);
+
+      rerender({ allowed: false });
+      expect(result.current.pickerAnchor).toBeNull();
+
+      rerender({ allowed: true });
+      expect(result.current.pickerAnchor).toBeNull();
+    });
+  });
+
   it('expires the floating reaction after 1.8s and the active reaction after 3s', () => {
     const socket = makeSocket('me');
     const { result } = setup(socket);

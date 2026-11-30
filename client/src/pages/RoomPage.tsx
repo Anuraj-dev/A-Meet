@@ -218,7 +218,6 @@ export default function RoomPage() {
   // Host asked us to unmute — surfaced as a one-tap prompt (never forced).
   const [unmuteRequestFrom, setUnmuteRequestFrom] = useState<string | null>(null);
   const [forcedMuteCount, setForcedMuteCount] = useState(0);
-  const [reactionAnchor, setReactionAnchor] = useState<HTMLElement | null>(null);
   const [outputVolume, setOutputVolume] = useState(1);
   const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>({});
   const [controlsPinned, setControlsPinned] = useState(false);
@@ -341,12 +340,6 @@ export default function RoomPage() {
   }
   const showWhiteboard = wbState.active && !wbHidden;
 
-  // Reaction feature (per-tile + floating stream + sound) lives in its own hook.
-  const { activeReactions, floatingReactions, sendReaction } = useReactions({
-    socket,
-    userRef,
-    peerStatesRef,
-  });
   // Plays the join chime once for THIS user on their own entry. Guarded so the
   // re-`room-users` we receive on every reconnect (network blip) doesn't replay
   // it — Meet only chimes when you actually arrive, not on each reconnect.
@@ -436,6 +429,20 @@ export default function RoomPage() {
     try { return parseBackgroundChoice(localStorage.getItem(BACKGROUND_PREF_KEY), localStorage.getItem(LEGACY_BLUR_KEY)); }
     catch { return { kind: 'none' }; }
   });
+
+  // Reaction feature (per-tile + floating stream + sound + picker) lives in its
+  // own hook, gated by the host's reactions policy.
+  const canReact = isHost || policy.allowReactions;
+  const {
+    activeReactions, floatingReactions, sendReaction,
+    pickerAnchor: reactionAnchor, openPicker: openReactionPicker, closePicker: closeReactionPicker,
+  } = useReactions({
+    socket,
+    userRef,
+    peerStatesRef,
+    allowed: canReact,
+  });
+
   const devices = {
     // A saved background holds the camera until it is ready: never publish raw first.
     videoEffectPending: background.kind !== 'none',
@@ -1053,7 +1060,7 @@ export default function RoomPage() {
     { id: 'cam', label: localVideoOn ? 'Turn off camera' : 'Turn on camera', keywords: ['video', 'webcam'], shortcut: 'Ctrl+E', icon: <VideocamOutlinedIcon fontSize="small" />, run: handleToggleVideo },
     { id: 'present', label: isScreenSharing ? 'Stop presenting' : 'Present your screen', keywords: ['share', 'screen', 'present'], icon: <PresentToAllIcon fontSize="small" />, run: handleToggleShare },
     { id: 'hand', label: handRaised ? 'Lower hand' : 'Raise hand', keywords: ['question'], shortcut: 'Ctrl+Alt+H', icon: <PanToolOutlinedIcon fontSize="small" />, run: handleToggleHand },
-    ...['👍', '❤️', '😂', '🎉'].map((emoji) => ({ id: `react-${emoji}`, label: `React ${emoji}`, keywords: ['reaction', 'emoji'], icon: <span>{emoji}</span>, run: () => sendReaction(emoji) })),
+    ...(canReact ? ['👍', '❤️', '😂', '🎉'] : []).map((emoji) => ({ id: `react-${emoji}`, label: `React ${emoji}`, keywords: ['reaction', 'emoji'], icon: <span>{emoji}</span>, run: () => sendReaction(emoji) })),
     { id: 'chat', label: showChat ? 'Hide chat' : 'Open chat', keywords: ['message', 'dm', 'private'], shortcut: 'Ctrl+Alt+C', icon: <ChatBubbleOutlineIcon fontSize="small" />, run: handleToggleChat },
     { id: 'people', label: showPeople ? 'Hide people' : 'Show people', keywords: ['participants', 'roster'], shortcut: 'Ctrl+Alt+P', icon: <PeopleAltIcon fontSize="small" />, run: handleTogglePeople },
     { id: 'activities', label: 'Polls and Q&A', keywords: ['activities', 'vote', 'question', 'poll'], icon: <PollIcon fontSize="small" />, run: () => setActivePanel('activities') },
@@ -1973,7 +1980,7 @@ export default function RoomPage() {
               localVideoOn={localVideoOn} onToggleVideo={handleToggleVideo}
               isScreenSharing={isScreenSharing} onToggleShare={handleToggleShare}
               handRaised={handRaised} onToggleHand={handleToggleHand}
-              onReact={(el) => setReactionAnchor(el)}
+              onReact={openReactionPicker}
               showChat={showChat} unreadCount={unreadCount} onToggleChat={handleToggleChat}
               transcriptActive={transcriptState.active}
               transcriptAvailable={transcriptState.active || transcriptEntries.length > 0}
@@ -1988,7 +1995,7 @@ export default function RoomPage() {
               showPinToggle={hasScreen} pinned={controlsPinned} onTogglePin={() => setControlsPinned((v) => !v)}
               moreItems={moreItems}
               shareDisabledReason={shareBlocked}
-              reactDisabledReason={!isHost && !policy.allowReactions ? 'Reactions are turned off by the host' : undefined}
+              reactDisabledReason={!canReact ? 'Reactions are turned off by the host' : undefined}
               showActivities={showActivities}
               activitiesBadge={collab.unseen}
               onToggleActivities={handleToggleActivities}
@@ -2241,7 +2248,7 @@ export default function RoomPage() {
       <Popover
         open={Boolean(reactionAnchor)}
         anchorEl={reactionAnchor}
-        onClose={() => setReactionAnchor(null)}
+        onClose={closeReactionPicker}
         anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
         transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         slotProps={{ paper: { sx: { mb: 1.5, p: 0.5, borderRadius: 999 } } }}
@@ -2250,7 +2257,7 @@ export default function RoomPage() {
           {REACTION_EMOJIS.map((emoji) => (
             <IconButton
               key={emoji}
-              onClick={() => { sendReaction(emoji); setReactionAnchor(null); }}
+              onClick={() => { sendReaction(emoji); closeReactionPicker(); }}
               sx={{
                 fontSize: 26, width: 48, height: 48,
                 transition: 'transform 0.12s ease',

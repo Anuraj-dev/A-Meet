@@ -522,7 +522,7 @@ export default function ControlBar({
         {isMobile && <PhoneTile label={handRaised ? 'Lower hand' : 'Raise hand'} icon={<PanToolIcon color={handRaised ? 'warning' : undefined} />} onClick={() => { closeMore(); onToggleHand(); }} />}
         {isMobile && onTogglePeople && <PhoneTile label="People" icon={<Badge badgeContent={peopleCount > 1 ? peopleCount : 0} color="error" max={9}><PeopleAltIcon /></Badge>} onClick={() => { closeMore(); onTogglePeople(); }} />}
         {isMobile && onToggleActivities && <PhoneTile label="Polls" icon={<Badge badgeContent={activitiesBadge} color="error" variant="dot"><ActivitiesIcon /></Badge>} onClick={() => { closeMore(); onToggleActivities(); }} />}
-        {isMobile && <PhoneTile label="React" icon={<EmojiEmotionsIcon />} onClick={() => { closeMore(); onReact(moreRef.current); }} />}
+        {isMobile && <PhoneTile label="React" icon={<EmojiEmotionsIcon />} disabled={Boolean(reactDisabledReason)} onClick={() => { closeMore(); onReact(moreRef.current); }} />}
         {isMobile && <PhoneTile label="Transcript" icon={transcriptActive ? <TranscriptIcon /> : <TranscriptOffIcon sx={{ opacity: 0.5 }} />} disabled={transcriptDisabled} onClick={() => { closeMore(); onToggleTranscript(); }} />}
         {isMobile && <PhoneTile label="Audio" icon={<TuneIcon />} onClick={() => { closeMore(); setAudioAnchor(moreRef.current); }} />}
         {isMobile && moreItems.length > 0 && <Divider sx={{ width: '100%', my: 0.5 }} />}
