@@ -421,7 +421,14 @@ export default function RoomPage() {
     });
   };
 
+  // Backgrounds & effects (lazy-loads the segmentation model on first use).
+  const [background, setBackground] = useState<BackgroundChoice>(() => {
+    try { return parseBackgroundChoice(localStorage.getItem(BACKGROUND_PREF_KEY), localStorage.getItem(LEGACY_BLUR_KEY)); }
+    catch { return { kind: 'none' }; }
+  });
   const devices = {
+    // A saved background holds the camera until it is ready: never publish raw first.
+    videoEffectPending: background.kind !== 'none',
     videoDeviceId: locationState?.videoDeviceId,
     audioDeviceId: locationState?.audioDeviceId,
     startVideoOn: locationState?.startVideoOn ?? false,
@@ -436,7 +443,7 @@ export default function RoomPage() {
     micGain, setMicGain,
     handRaised, toggleHand,
     activeSpeaker, socketConnected, mediaRecovery, retryMedia, permissionDenied, rtcStats,
-    setVideoEffect, getConnectionStats, receiveVideo, setReceiveVideo,
+    setVideoEffect, holdVideoForEffect, abandonVideoEffect, getConnectionStats, receiveVideo, setReceiveVideo,
   } = useMediasoup(roomId, devices);
   // Hide your own tile from your view (others still see you).
   const [hideSelf, setHideSelf] = useState(() => { try { return localStorage.getItem('ameet:hide-self') === '1'; } catch { return false; } });
@@ -448,16 +455,12 @@ export default function RoomPage() {
     onPoor: () => pushNote({ kind: 'event', variant: 'info', text: 'Your connection is unstable — try turning off your camera', duration: 8000 }),
   });
 
-  // Backgrounds & effects (lazy-loads the segmentation model on first use).
-  const [background, setBackground] = useState<BackgroundChoice>(() => {
-    try { return parseBackgroundChoice(localStorage.getItem(BACKGROUND_PREF_KEY), localStorage.getItem(LEGACY_BLUR_KEY)); }
-    catch { return { kind: 'none' }; }
-  });
   const [backgroundOpen, setBackgroundOpen] = useState(false);
   const [backgroundLoading, setBackgroundLoading] = useState(false);
   useEffect(() => {
     let cancelled = false;
     if (background.kind === 'none') { void setVideoEffect(null); return undefined; }
+    holdVideoForEffect();
     const loadImage = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => {
       const img = new Image();
       img.onload = () => resolve(img);
@@ -474,12 +477,14 @@ export default function RoomPage() {
       .then((effect) => { if (!cancelled) return setVideoEffect(effect); return undefined; })
       .catch(() => {
         if (cancelled) return;
+        // No silent raw fallback: the camera stays (or goes) off.
+        void abandonVideoEffect();
         setBackground({ kind: 'none' });
-        pushNote({ kind: 'event', variant: 'info', text: "Background effects aren't available in this browser" });
+        pushNote({ kind: 'event', variant: 'info', text: "Background effects aren't available in this browser, so your camera is off" });
       })
       .finally(() => { if (!cancelled) setBackgroundLoading(false); });
     return () => { cancelled = true; };
-  }, [background, setVideoEffect, pushNote]);
+  }, [background, setVideoEffect, holdVideoForEffect, abandonVideoEffect, pushNote]);
   const chooseBackground = (choice: BackgroundChoice) => {
     try {
       localStorage.setItem(BACKGROUND_PREF_KEY, JSON.stringify(choice));

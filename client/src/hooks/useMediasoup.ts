@@ -89,6 +89,11 @@ interface MediaDevicesOptions {
   audioDeviceId?: string;
   startVideoOn?: boolean;
   startAudioOn?: boolean;
+  /**
+   * A saved video effect is still loading: hold the camera (don't capture or
+   * publish raw video) until `setVideoEffect` or `abandonVideoEffect` is called.
+   */
+  videoEffectPending?: boolean;
 }
 
 export interface PeerState {
@@ -232,6 +237,8 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
   // raw track or the effect's processed output.
   const rawVideoRef = useRef<MediaStreamTrack | null>(null);
   const videoEffectRef = useRef<VideoEffect | null>(null);
+  // While an effect is loading the camera stays off rather than going out raw.
+  const effectHoldRef = useRef(devices.videoEffectPending ?? false);
   const outgoingVideo = useCallback((raw: MediaStreamTrack) => {
     rawVideoRef.current = raw;
     return videoEffectRef.current ? videoEffectRef.current.apply(raw) : raw;
@@ -242,78 +249,29 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
     rawVideoRef.current = null;
   }, []);
 
-  const setVideoEffect = useCallback(async (effect: VideoEffect | null) => {
-    const previous = videoEffectRef.current;
-    if (previous === effect) return;
-    videoEffectRef.current = effect;
-    const raw = rawVideoRef.current;
-    const stream = localStreamRef.current;
-    const live = raw && raw.readyState !== 'ended' && desiredVideoOnRef.current && stream;
-    if (!live) { previous?.detach(); return; }
-    const next = effect ? effect.apply(raw) : raw;
-    try {
-      await producersRef.current.get('video')?.replaceTrack({ track: next });
-    } catch (err: unknown) {
-      if (import.meta.env.DEV) console.warn('[sfu] video effect swap failed:', errorMessage(err));
-    }
-    stream.getVideoTracks().forEach((t) => stream.removeTrack(t));
-    stream.addTrack(next);
-    setLocalStream(new MediaStream(stream.getTracks()));
-    previous?.detach();
-  }, []);
-
-  const toggleVideo = useCallback(async () => {
-    const next = !desiredVideoOnRef.current;
-    desiredVideoOnRef.current = next;
-
-    if (!next) {
-      setLocalVideoOn(false);
-      const producer = producersRef.current.get('video');
-      producer?.pause();
-
-      const stream = localStreamRef.current;
-      stream?.getVideoTracks().forEach((track) => {
-        stream.removeTrack(track);
-        if (track !== rawVideoRef.current) track.stop();
-      });
-      releaseCamera();
-      if (stream) setLocalStream(new MediaStream(stream.getTracks()));
-      setHasCamera(false);
-
-      if (producer) {
-        try {
-          await request('sfu-pause-producer', { producerId: producer.id });
-        } catch (err: unknown) {
-          if (import.meta.env.DEV) console.warn('[sfu] toggle video failed:', errorMessage(err));
-        }
-      }
-      return;
-    }
-
+  /** Capture the camera and publish it (through the active effect, if any). */
+  const startCamera = useCallback(async () => {
     const localStream = localStreamRef.current;
-    if (!localStream) {
-      // Media setup hasn't finished: keep the request — setup reads
-      // desiredVideoOnRef before acquiring the camera, so it turns on then.
-      setLocalVideoOn(true);
-      return;
-    }
-
+    if (!localStream) return;
     const { videoDeviceId } = devicesRef.current;
     const constraint = videoDeviceId ? { deviceId: { exact: videoDeviceId } } : true;
+    let raw: MediaStreamTrack | undefined;
     let track: MediaStreamTrack | undefined;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: constraint });
-      track = stream.getVideoTracks()[0];
-      if (!track) {
+      raw = stream.getVideoTracks()[0];
+      if (!raw) {
         stream.getTracks().forEach((candidate) => candidate.stop());
         desiredVideoOnRef.current = false;
         return;
       }
-      if (!desiredVideoOnRef.current) {
-        track.stop();
+      // Abandoned while capture was pending: camera turned off again, an effect
+      // started loading, or the room was left (its stream is gone).
+      if (!desiredVideoOnRef.current || effectHoldRef.current || localStreamRef.current !== localStream) {
+        stream.getTracks().forEach((candidate) => candidate.stop());
         return;
       }
-      track = outgoingVideo(track);
+      track = outgoingVideo(raw);
 
       let producer = producersRef.current.get('video');
       if (producer) {
@@ -354,12 +312,91 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       }
     } catch (err: unknown) {
       track?.stop();
+      if (raw && rawVideoRef.current === raw) releaseCamera();
+      else raw?.stop();
       desiredVideoOnRef.current = false;
       setLocalVideoOn(false);
       setHasCamera(false);
       if (import.meta.env.DEV) console.warn('[sfu] camera still unavailable:', errorName(err));
     }
   }, [outgoingVideo, releaseCamera]);
+
+  const setVideoEffect = useCallback(async (effect: VideoEffect | null) => {
+    const wasHeld = effectHoldRef.current;
+    effectHoldRef.current = false;
+    const previous = videoEffectRef.current;
+    if (previous === effect && !wasHeld) return;
+    videoEffectRef.current = effect;
+    const raw = rawVideoRef.current;
+    const stream = localStreamRef.current;
+    const live = raw && raw.readyState !== 'ended' && desiredVideoOnRef.current && stream;
+    if (!live) {
+      if (previous !== effect) previous?.detach();
+      // The camera was held for this effect: start it now, already processed.
+      if (wasHeld && desiredVideoOnRef.current && stream) await startCamera();
+      return;
+    }
+    if (previous === effect) return;
+    const next = effect ? effect.apply(raw) : raw;
+    try {
+      await producersRef.current.get('video')?.replaceTrack({ track: next });
+    } catch (err: unknown) {
+      if (import.meta.env.DEV) console.warn('[sfu] video effect swap failed:', errorMessage(err));
+    }
+    stream.getVideoTracks().forEach((t) => stream.removeTrack(t));
+    stream.addTrack(next);
+    setLocalStream(new MediaStream(stream.getTracks()));
+    previous?.detach();
+  }, [startCamera]);
+
+  /** An effect started loading: don't start the camera raw in the meantime. */
+  const holdVideoForEffect = useCallback(() => { effectHoldRef.current = true; }, []);
+
+  const toggleVideo = useCallback(async () => {
+    const next = !desiredVideoOnRef.current;
+    desiredVideoOnRef.current = next;
+
+    if (!next) {
+      setLocalVideoOn(false);
+      const producer = producersRef.current.get('video');
+      producer?.pause();
+
+      const stream = localStreamRef.current;
+      stream?.getVideoTracks().forEach((track) => {
+        stream.removeTrack(track);
+        if (track !== rawVideoRef.current) track.stop();
+      });
+      releaseCamera();
+      if (stream) setLocalStream(new MediaStream(stream.getTracks()));
+      setHasCamera(false);
+
+      if (producer) {
+        try {
+          await request('sfu-pause-producer', { producerId: producer.id });
+        } catch (err: unknown) {
+          if (import.meta.env.DEV) console.warn('[sfu] toggle video failed:', errorMessage(err));
+        }
+      }
+      return;
+    }
+
+    if (!localStreamRef.current || effectHoldRef.current) {
+      // Media setup hasn't finished, or an effect is still loading: keep the
+      // request — the camera starts (processed) once setup / the effect is ready.
+      setLocalVideoOn(true);
+      return;
+    }
+    await startCamera();
+  }, [releaseCamera, startCamera]);
+
+  /**
+   * The pending effect failed to load. Never fall back to raw video: leave
+   * (or turn) the camera off so the user decides whether to show it unblurred.
+   */
+  const abandonVideoEffect = useCallback(async () => {
+    effectHoldRef.current = false;
+    if (desiredVideoOnRef.current) await toggleVideo();
+  }, [toggleVideo]);
 
   const stopScreenShare = useCallback(() => {
     const producer = screenProducerRef.current;
@@ -978,11 +1015,15 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       } catch (err: unknown) {
         if (errorName(err) === 'NotAllowedError' || errorName(err) === 'NotFoundError') deniedCount++;
       }
-      if (desiredVideoOnRef.current) {
+      if (desiredVideoOnRef.current && !effectHoldRef.current) {
         try {
           const c = videoDeviceId ? { deviceId: { exact: videoDeviceId } } : true;
           const s = await navigator.mediaDevices.getUserMedia({ video: c });
-          s.getVideoTracks().forEach((t) => stream.addTrack(outgoingVideo(t)));
+          // Check before building any effect pipeline: the room may have been
+          // left (or the camera turned off / an effect hold begun) while the
+          // permission prompt was open. Nothing else would release these.
+          if (cancelled || !desiredVideoOnRef.current || effectHoldRef.current) s.getTracks().forEach((t) => t.stop());
+          else s.getVideoTracks().forEach((t) => stream.addTrack(outgoingVideo(t)));
         } catch (err: unknown) {
           if (errorName(err) === 'NotAllowedError' || errorName(err) === 'NotFoundError') deniedCount++;
         }
@@ -1007,7 +1048,8 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       // not only after the async SFU producer handshake. This keeps controls
       // truthful and makes immediate first-join clicks deterministic.
       setLocalAudioOn(hasMicTrack && desiredAudioOnRef.current);
-      setLocalVideoOn(hasCamTrack && desiredVideoOnRef.current);
+      // A camera held for a loading effect reads as on: it starts once ready.
+      setLocalVideoOn((hasCamTrack || effectHoldRef.current) && desiredVideoOnRef.current);
 
       socket.connect();
 
@@ -1198,6 +1240,6 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
     retryMedia,
     permissionDenied,
     rtcStats,
-    setVideoEffect,
+    setVideoEffect, holdVideoForEffect, abandonVideoEffect,
   };
 }
