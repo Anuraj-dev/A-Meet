@@ -37,6 +37,8 @@ vi.mock('../src/socket/collab-handlers.js', () => ({
   registerCollabHandlers: vi.fn(),
   emitCollabSnapshot: vi.fn(),
   handleCollabSocketLeft: vi.fn(),
+  applyHeldRecording: vi.fn(),
+  forgetHeldRecording: vi.fn(),
   scheduleCollabExpiry: vi.fn(),
   cancelCollabExpiry: vi.fn(),
 }));
@@ -80,6 +82,7 @@ import {
 } from '../src/socket/breakout-handlers.js';
 import {
   registerCollabHandlers, emitCollabSnapshot, scheduleCollabExpiry, cancelCollabExpiry, handleCollabSocketLeft,
+  applyHeldRecording, forgetHeldRecording,
 } from '../src/socket/collab-handlers.js';
 // The REAL limiter — handlers.test.js deliberately does not mock it, so the
 // chat guard these tests exercise is the production one, wired with production
@@ -379,6 +382,19 @@ describe('joining a second meeting from the same socket', () => {
 
     expect(recordLeave).toHaveBeenCalledWith(OLD, USER.id);
     expect(addUser).toHaveBeenCalledWith(ROOM, 'sock-1', USER);
+  });
+
+  it('a recording announced before the join is applied once the socket is in', async () => {
+    const { io, handlers, socket } = setup();
+    await handlers['join-room'](ROOM);
+    expect(applyHeldRecording).toHaveBeenCalledWith(io, socket, ROOM);
+    expect(addUser.mock.invocationCallOrder[0]).toBeLessThan(applyHeldRecording.mock.invocationCallOrder[0]);
+  });
+
+  it('a disconnect drops any held recording state', () => {
+    const { handlers } = setup();
+    handlers['disconnect']();
+    expect(forgetHeldRecording).toHaveBeenCalledWith('sock-1');
   });
 
   it('re-joining the same meeting does not leave it', async () => {

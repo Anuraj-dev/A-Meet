@@ -9,7 +9,10 @@ vi.mock('../src/config/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
 }));
 
-import { registerCollabHandlers, emitCollabSnapshot, clearCollabState, handleCollabSocketLeft } from '../src/socket/collab-handlers.js';
+import {
+  registerCollabHandlers, emitCollabSnapshot, clearCollabState, handleCollabSocketLeft,
+  applyHeldRecording, forgetHeldRecording,
+} from '../src/socket/collab-handlers.js';
 import { addUser, removeUser } from '../src/socket/room-manager.js';
 import { Room } from '../src/models/Room.js';
 import { isRoomAdmin } from '../src/rooms/room-admin.js';
@@ -217,6 +220,31 @@ describe('recording presence', () => {
 
     bobSock.handlers['recording-state']({ recording: false });
     expect(sentTo(ROOM, 'recording-update').at(-1)).toEqual({ recorders: [] });
+  });
+
+  it('a recording announced before the join lands is held, acknowledged, and applied on join', async () => {
+    removeUser('s-bob');
+    const ack = await call(bobSock, 'recording-state', { recording: true });
+    expect(ack).toEqual({ ok: true, held: true });
+    expect(sentTo(ROOM, 'recording-update')).toEqual([]);
+
+    addUser(ROOM, 's-bob', bob);
+    applyHeldRecording(io, bobSock, ROOM);
+    expect(sentTo(ROOM, 'recording-update').at(-1)).toEqual({ recorders: [{ id: 'u-bob', name: 'Bob' }] });
+
+    // Applied once: a later join doesn't replay it.
+    handleCollabSocketLeft(io, ROOM, 's-bob');
+    applyHeldRecording(io, bobSock, ROOM);
+    expect(sentTo(ROOM, 'recording-update').at(-1)).toEqual({ recorders: [] });
+  });
+
+  it('a held recording is dropped when the socket goes before joining', () => {
+    removeUser('s-bob');
+    bobSock.handlers['recording-state']({ recording: true });
+    forgetHeldRecording('s-bob');
+    addUser(ROOM, 's-bob', bob);
+    applyHeldRecording(io, bobSock, ROOM);
+    expect(sentTo(ROOM, 'recording-update')).toEqual([]);
   });
 
   it('a recorder who leaves stops counting as recording', () => {

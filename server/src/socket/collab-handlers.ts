@@ -66,6 +66,30 @@ export function handleCollabSocketLeft(io: IoLike, roomId: string, socketId: str
   io.to(roomId).emit('recording-update', recordersPayload(roomId));
 }
 
+function setRecording(io: IoLike, socket: Pick<Socket, 'id' | 'user'>, roomId: string, recording: boolean) {
+  const room = recorders.get(roomId) ?? new Map();
+  if (recording) room.set(socket.id, { id: socket.user.id, name: socket.user.name });
+  else room.delete(socket.id);
+  if (room.size) recorders.set(roomId, room); else recorders.delete(roomId);
+  io.to(roomId).emit('recording-update', recordersPayload(roomId));
+  logger.info({ event: recording ? 'recording.started' : 'recording.stopped', roomId, userId: socket.user.id }, 'local recording state');
+}
+
+// socketId → recording state announced before the socket had joined a meeting.
+const heldRecording = new Map<string, boolean>();
+
+/** The socket just joined `roomId`: apply a recording state it announced earlier. */
+export function applyHeldRecording(io: IoLike, socket: Pick<Socket, 'id' | 'user'>, roomId: string) {
+  const recording = heldRecording.get(socket.id);
+  if (recording === undefined) return;
+  heldRecording.delete(socket.id);
+  setRecording(io, socket, roomId, recording);
+}
+
+export function forgetHeldRecording(socketId: string) {
+  heldRecording.delete(socketId);
+}
+
 export function emitCollabSnapshot(socket: Pick<Socket, 'emit' | 'user'>, roomId: string) {
   socket.emit('poll-snapshot', listPolls(roomId).map((p) => pollForUser(p, socket.user.id)));
   socket.emit('qa-snapshot', listQuestions(roomId).map((q) => questionForUser(q, socket.user.id)));
@@ -151,15 +175,22 @@ export function registerCollabHandlers(io: IoLike, socket: Socket) {
     return ack({ ok: true });
   });
 
-  on('recording-state', (roomId, payload) => {
-    const recording = Boolean((payload as { recording?: unknown } | undefined)?.recording);
-    const room = recorders.get(roomId) ?? new Map();
-    if (recording) room.set(socket.id, { id: socket.user.id, name: socket.user.name });
-    else room.delete(socket.id);
-    if (room.size) recorders.set(roomId, room); else recorders.delete(roomId);
-    io.to(roomId).emit('recording-update', recordersPayload(roomId));
-    logger.info({ event: recording ? 'recording.started' : 'recording.stopped', roomId, userId: socket.user.id }, 'local recording state');
-  });
+  // Not through `on`: a client may announce its recording before its join has
+  // landed (e.g. right after moving meetings). Hold it and apply it on join
+  // instead of dropping it.
+  socket.on('recording-state', socketRateLimiter.guard(socket, 'chat', 'recording-state', (...args: unknown[]) => {
+    const maybeAck = args.at(-1);
+    const ack: Ack = typeof maybeAck === 'function' ? maybeAck as Ack : () => {};
+    const recording = Boolean((args[0] as { recording?: unknown } | undefined)?.recording);
+    const roomId = getUserRoom(socket.id);
+    if (!roomId) {
+      heldRecording.set(socket.id, recording);
+      return ack({ ok: true, held: true });
+    }
+    heldRecording.delete(socket.id);
+    setRecording(io, socket, roomId, recording);
+    return ack({ ok: true });
+  }));
 
   // ---- Whiteboard ----
   const canManageBoard = async (roomId: string) =>

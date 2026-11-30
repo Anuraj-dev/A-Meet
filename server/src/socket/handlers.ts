@@ -9,7 +9,8 @@ import { recordJoin, recordLeave } from '../rooms/attendance.js';
 import { getPinned, pinMessage, recordMessage, toggleReaction } from './chat-extras.js';
 import { getPolicy } from '../rooms/room-policy.js';
 import {
-  cancelCollabExpiry, emitCollabSnapshot, handleCollabSocketLeft, registerCollabHandlers, scheduleCollabExpiry,
+  applyHeldRecording, cancelCollabExpiry, emitCollabSnapshot, forgetHeldRecording, handleCollabSocketLeft,
+  registerCollabHandlers, scheduleCollabExpiry,
 } from './collab-handlers.js';
 import { Room } from '../models/Room.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
@@ -127,6 +128,7 @@ export function registerHandlers(io: Server) {
         configured: transcriptionConfigured(),
       });
       emitCollabSnapshot(socket, roomId);
+      applyHeldRecording(io, socket, roomId);
       emitSummarySnapshot(socket, roomId);
       const pinnedMessage = getPinned(roomId);
       if (pinnedMessage) socket.emit('chat-pinned', pinnedMessage);
@@ -344,6 +346,7 @@ export function registerHandlers(io: Server) {
     socket.on('disconnect', () => {
       void stopContributor(socket.id);
       handleAccessDisconnect(io, socket.id);
+      forgetHeldRecording(socket.id);
       logger.debug({ event: 'socket.disconnected', socketId: socket.id, userId: socket.user?.id }, 'socket disconnected');
       const result = removeUser(socket.id);
       if (!result) return;
