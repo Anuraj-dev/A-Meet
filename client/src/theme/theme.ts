@@ -8,6 +8,7 @@ declare module '@mui/material/styles' {
     glass: { surface: string; surface2: string; border: string; border2: string };
     ember: { main: string; dark: string; soft: string };
     sage: { main: string; soft: string };
+    panel: { sheet: string; raised: string };
   }
 
   interface PaletteOptions {
@@ -17,6 +18,7 @@ declare module '@mui/material/styles' {
     glass?: { surface: string; surface2: string; border: string; border2: string };
     ember?: { main: string; dark: string; soft: string };
     sage?: { main: string; soft: string };
+    panel?: { sheet: string; raised: string };
   }
 }
 
@@ -109,7 +111,7 @@ const theme = createTheme({
     control: {
       idle: 'rgba(255,255,255,0.07)',
       idleHover: 'rgba(255,255,255,0.12)',
-      surface: 'rgba(20,15,12,0.62)',
+      surface: 'rgba(42,31,25,0.66)',
     },
     tile: {
       bg: '#0a0806',
@@ -128,6 +130,11 @@ const theme = createTheme({
     sage: {
       main: SAGE,
       soft: 'rgba(125,145,131,0.16)',
+    },
+    // Side panels / sheets: one warm surface everywhere (no stray navy).
+    panel: {
+      sheet: 'rgba(22,16,12,0.97)',
+      raised: 'rgba(255,255,255,0.045)',
     },
   },
 
@@ -315,6 +322,75 @@ const theme = createTheme({
 
     MuiChip: {
       styleOverrides: { root: { fontWeight: 500, fontFamily: '"Plus Jakarta Sans", sans-serif' } },
+    },
+
+    MuiDialog: {
+      styleOverrides: {
+        paper: {
+          borderRadius: 24,
+          backgroundColor: 'rgba(24,17,13,0.97)',
+          border: '1px solid rgba(255,255,255,0.08)',
+          boxShadow: '0 30px 80px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.04)',
+          animation: 'ameet-pop-in 0.22s cubic-bezier(0.23,1,0.32,1)',
+        },
+      },
+    },
+    MuiBackdrop: {
+      styleOverrides: { root: { backgroundColor: 'rgba(8,5,3,0.55)', backdropFilter: 'blur(4px)' } },
+    },
+    MuiDialogTitle: {
+      styleOverrides: {
+        root: { fontFamily: '"Bricolage Grotesque", system-ui, sans-serif', fontWeight: 650, fontSize: 21, letterSpacing: '-0.01em', paddingTop: 22 },
+      },
+    },
+    MuiTabs: {
+      styleOverrides: {
+        indicator: { height: 3, borderRadius: 3, backgroundColor: EMBER },
+      },
+    },
+    MuiTab: {
+      styleOverrides: {
+        root: {
+          textTransform: 'none', fontWeight: 700, fontSize: 14, minHeight: 46,
+          color: '#a89f97',
+          '&.Mui-selected': { color: '#f4efe9' },
+        },
+      },
+    },
+    MuiSwitch: {
+      styleOverrides: {
+        switchBase: { '&.Mui-checked + .MuiSwitch-track': { backgroundColor: EMBER, opacity: 0.9 } },
+        track: { borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.25)' },
+      },
+    },
+    MuiLinearProgress: {
+      styleOverrides: {
+        root: { borderRadius: 6, backgroundColor: 'rgba(255,255,255,0.08)' },
+        bar: { borderRadius: 6 },
+      },
+    },
+    MuiAlert: {
+      styleOverrides: { root: { borderRadius: 14, alignItems: 'center' } },
+    },
+    MuiListSubheader: {
+      styleOverrides: {
+        root: {
+          fontFamily: '"JetBrains Mono", monospace', fontSize: 11, letterSpacing: '0.08em',
+          textTransform: 'uppercase', color: '#8a8179', backgroundColor: 'transparent',
+        },
+      },
+    },
+    MuiMenuItem: {
+      styleOverrides: {
+        root: {
+          borderRadius: 10, margin: '1px 6px', paddingTop: 8, paddingBottom: 8,
+          '&:hover': { backgroundColor: 'rgba(255,255,255,0.06)' },
+          '& .MuiListItemIcon-root': { color: '#c9bfb6', minWidth: 34 },
+        },
+      },
+    },
+    MuiSlider: {
+      styleOverrides: { thumb: { boxShadow: '0 0 0 4px rgba(232,98,61,0.18)' } },
     },
 
     MuiIconButton: {

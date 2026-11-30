@@ -46,6 +46,8 @@ const H = vi.hoisted(() => {
       id, producerId, kind,
       track: { kind, id: `track-${id}`, stop: vi.fn() },
       close: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
       getStats: vi.fn(async () => new Map()),
     };
   }
@@ -59,6 +61,7 @@ const H = vi.hoisted(() => {
       produce: vi.fn(async ({ track, appData }: any) => { state.produced.push({ appData, track }); return makeProducer(appData); }),
       consume: vi.fn(async ({ id, producerId, kind }: any) => { const c = makeConsumer(id, producerId, kind); state.consumed.push(c); return c; }),
       close: vi.fn(),
+      getStats: vi.fn(async () => new Map([[`${direction}-stat`, { type: 'candidate-pair' }]])),
       _listeners: listeners,
     };
   }
@@ -150,7 +153,7 @@ afterEach(() => {
   window.AudioContext = originals.AudioContext;
 });
 
-function mount(devices: { startAudioOn?: boolean; startVideoOn?: boolean; audioDeviceId?: string; videoDeviceId?: string } = { startAudioOn: true, startVideoOn: true }) {
+function mount(devices: { startAudioOn?: boolean; startVideoOn?: boolean; audioDeviceId?: string; videoDeviceId?: string; videoEffectPending?: boolean } = { startAudioOn: true, startVideoOn: true }) {
   return renderHook(() => useMediasoup('room-1', devices));
 }
 
@@ -357,6 +360,22 @@ describe('useMediasoup', () => {
     expect(H.socket.emit).toHaveBeenCalledWith('sfu-raise-hand', { raised: false });
   });
 
+  it('clears the local raised hand when the host lowers it', async () => {
+    const { result } = mount();
+    await waitForSetup();
+    act(() => { result.current.toggleHand(); });
+    H.socket.emit.mockClear();
+
+    act(() => { H.socket._emit('sfu-hand-lowered', { by: 'Host' }); });
+
+    expect(result.current.handRaised).toBe(false);
+    // The server already knows; no echo back.
+    expect(H.socket.emit).not.toHaveBeenCalledWith('sfu-raise-hand', expect.anything());
+    // A reconnect must not re-assert the lowered hand.
+    await act(async () => { H.socket.connected = true; H.socket._emit('connect'); await Promise.resolve(); });
+    expect(H.socket.emit).not.toHaveBeenCalledWith('sfu-raise-hand', { raised: true });
+  });
+
   it('applies a clamped mic gain to the live gain node', async () => {
     const { result } = mount();
     await waitForSetup();
@@ -426,6 +445,28 @@ describe('useMediasoup', () => {
     expect(screenVideo.stop).toHaveBeenCalled();
     expect(screenAudio.stop).toHaveBeenCalled();
     expect(result.current.isScreenSharing).toBe(false);
+  });
+
+  it('releases every captured track (video and tab audio) when publishing the share fails', async () => {
+    const screenVideo = fakeTrack('video', 'screen-1');
+    const screenAudio = fakeTrack('audio', 'tab-audio-1');
+    vi.mocked(navigator.mediaDevices.getDisplayMedia).mockResolvedValue(
+      new FakeMediaStream([screenVideo, screenAudio]) as unknown as MediaStream,
+    );
+    const { result } = mount();
+    await waitForSetup();
+    const sendTransport = H.sendTransports[0];
+    const produce = sendTransport.produce.getMockImplementation();
+    sendTransport.produce.mockImplementation(async (opts: any) => {
+      if (opts.appData?.source === 'screen') throw new Error('Presenting is turned off by the host');
+      return produce(opts);
+    });
+
+    await act(async () => { await result.current.shareScreen(); });
+
+    expect(result.current.isScreenSharing).toBe(false);
+    expect(screenVideo.stop).toHaveBeenCalled();
+    expect(screenAudio.stop).toHaveBeenCalled();
   });
 
   it('keeps the screen share going when its audio producer fails', async () => {
@@ -672,4 +713,279 @@ describe('useMediasoup', () => {
     expect(result.current.hasCamera).toBe(false);
     expect(result.current.permissionDenied).toBe(false);
   });
+
+  describe('video effects (background blur)', () => {
+    function fakeEffect() {
+      const processed = fakeTrack('video', 'processed');
+      return { processed, effect: { apply: vi.fn(() => processed), detach: vi.fn() } as any };
+    }
+
+    it('applying an effect sends and previews the processed track, keeping the camera alive', async () => {
+      const { result } = mount();
+      await waitForSetup();
+      const raw = result.current.localStream!.getVideoTracks()[0];
+      const { effect, processed } = fakeEffect();
+
+      await act(async () => { await result.current.setVideoEffect(effect); });
+
+      expect(effect.apply).toHaveBeenCalledWith(raw);
+      expect(result.current.localStream!.getVideoTracks()).toEqual([processed]);
+      expect(raw.stop).not.toHaveBeenCalled();
+      const producers = await Promise.all(H.sendTransports[0].produce.mock.results.map((r: any) => r.value));
+      const video = producers.find((p: any) => p.appData.mediaTag === 'video');
+      expect(video.replaceTrack).toHaveBeenCalledWith({ track: processed });
+    });
+
+    it('produces the camera without letting mediasoup stop tracks on replaceTrack (effects swap tracks)', async () => {
+      mount();
+      await waitForSetup();
+      const videoProduce = H.sendTransports[0].produce.mock.calls.find(([o]: any) => o.appData?.mediaTag === 'video');
+      expect(videoProduce[0].stopTracks).toBe(false);
+    });
+
+    it('releases the raw camera on unmount even while an effect is active', async () => {
+      const { result, unmount } = mount();
+      await waitForSetup();
+      const raw = result.current.localStream!.getVideoTracks()[0];
+      const { effect } = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(effect); });
+      unmount();
+      expect(raw.stop).toHaveBeenCalled();
+      expect(effect.detach).toHaveBeenCalled();
+    });
+
+    it('removing the effect restores the raw camera and releases the pipeline', async () => {
+      const { result } = mount();
+      await waitForSetup();
+      const raw = result.current.localStream!.getVideoTracks()[0];
+      const { effect } = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(effect); });
+
+      await act(async () => { await result.current.setVideoEffect(null); });
+
+      expect(result.current.localStream!.getVideoTracks()).toEqual([raw]);
+      expect(effect.detach).toHaveBeenCalled();
+    });
+
+    it('camera off with an effect stops the raw camera and the pipeline', async () => {
+      const { result } = mount();
+      await waitForSetup();
+      const raw = result.current.localStream!.getVideoTracks()[0];
+      const { effect } = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(effect); });
+
+      await act(async () => { await result.current.toggleVideo(); });
+
+      expect(raw.stop).toHaveBeenCalled();
+      expect(effect.detach).toHaveBeenCalled();
+    });
+
+    const videoCaptures = () => vi.mocked(navigator.mediaDevices.getUserMedia).mock.calls.filter(([c]) => c?.video);
+    const producedVideo = () => H.produced.filter((p: any) => p.appData?.mediaTag === 'video');
+    /** Camera capture whose resolution the test controls. */
+    function holdCamera() {
+      const raw = fakeTrack('video', 'cam-1');
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => { release = r; });
+      (navigator.mediaDevices.getUserMedia as any).mockImplementation(async (constraints: MediaStreamConstraints) => {
+        if (constraints.audio) return new FakeMediaStream([fakeTrack('audio', 'mic-1')]);
+        await gate;
+        return new FakeMediaStream([raw]);
+      });
+      return { raw, release };
+    }
+
+    it('leaving while camera permission is pending stops the late camera and starts no pipeline', async () => {
+      const cam = holdCamera();
+      const { result, unmount } = mount({ startAudioOn: true, startVideoOn: true });
+      await waitFor(() => expect(videoCaptures()).toHaveLength(1));
+      const { effect } = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(effect); });
+
+      unmount();
+      await act(async () => { cam.release(); await Promise.resolve(); await Promise.resolve(); });
+
+      expect(cam.raw.stop).toHaveBeenCalled();
+      expect(effect.apply).not.toHaveBeenCalled();
+    });
+
+    it('leaving while a camera turn-on is pending stops the late camera and publishes nothing', async () => {
+      const { result, unmount } = mount({ startAudioOn: true, startVideoOn: false });
+      await waitForSetup();
+      const cam = holdCamera();
+      const { effect } = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(effect); });
+
+      let turningOn!: Promise<void>;
+      act(() => { turningOn = result.current.toggleVideo(); });
+      unmount();
+      await act(async () => { cam.release(); await turningOn; });
+
+      expect(cam.raw.stop).toHaveBeenCalled();
+      expect(effect.apply).not.toHaveBeenCalled();
+      expect(producedVideo()).toHaveLength(0);
+    });
+
+    it('with a saved effect still loading, joins camera-on without capturing or publishing raw video', async () => {
+      const { result } = mount({ startAudioOn: true, startVideoOn: true, videoEffectPending: true });
+      await waitForSetup();
+
+      expect(videoCaptures()).toHaveLength(0);
+      expect(producedVideo()).toHaveLength(0);
+      expect(result.current.localVideoOn).toBe(true); // reads as starting: it comes on once the effect is ready
+    });
+
+    it('turns the camera on through the effect once the saved effect is ready', async () => {
+      const { result } = mount({ startAudioOn: true, startVideoOn: true, videoEffectPending: true });
+      await waitForSetup();
+      const { effect, processed } = fakeEffect();
+
+      await act(async () => { await result.current.setVideoEffect(effect); });
+
+      await waitFor(() => expect(result.current.localVideoOn).toBe(true));
+      expect(producedVideo().map((p: any) => p.track)).toEqual([processed]);
+      expect(result.current.localStream!.getVideoTracks()).toEqual([processed]);
+    });
+
+    /** Holds the receive-transport reply open: setup pauses after the send transport exists. */
+    function holdRecvTransport() {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      H.request.mockImplementation(async (event: string, data: any) => {
+        if (event === 'sfu-create-transport' && data.direction === 'recv') await gate;
+        return defaultResponder(event, data);
+      });
+      return { release };
+    }
+
+    it('publishes the camera once when the saved effect is ready mid-setup', async () => {
+      const recv = holdRecvTransport();
+      const { result } = mount({ startAudioOn: true, startVideoOn: true, videoEffectPending: true });
+      await waitFor(() => expect(H.sendTransports).toHaveLength(1));
+      const { effect, processed } = fakeEffect();
+
+      await act(async () => { await result.current.setVideoEffect(effect); });
+      await act(async () => { recv.release(); });
+      await waitForSetup();
+
+      expect(producedVideo().map((p: any) => p.track)).toEqual([processed]);
+    });
+
+    it('publishes the camera once when it is turned on mid-setup', async () => {
+      const recv = holdRecvTransport();
+      const { result } = mount({ startAudioOn: true, startVideoOn: false });
+      await waitFor(() => expect(H.sendTransports).toHaveLength(1));
+
+      await act(async () => { await result.current.toggleVideo(); });
+      await act(async () => { recv.release(); });
+      await waitForSetup();
+
+      expect(producedVideo()).toHaveLength(1);
+      expect(result.current.localVideoOn).toBe(true);
+    });
+
+    it('keeps the camera off (no raw fallback) when the saved effect fails to load', async () => {
+      const { result } = mount({ startAudioOn: true, startVideoOn: true, videoEffectPending: true });
+      await waitForSetup();
+
+      await act(async () => { await result.current.abandonVideoEffect(); });
+      await act(async () => { await result.current.setVideoEffect(null); });
+
+      expect(videoCaptures()).toHaveLength(0);
+      expect(producedVideo()).toHaveLength(0);
+      expect(result.current.localVideoOn).toBe(false);
+    });
+
+    it('turning the camera on while an effect is loading waits for the effect', async () => {
+      const { result } = mount({ startAudioOn: true, startVideoOn: false });
+      await waitForSetup();
+      act(() => { result.current.holdVideoForEffect(); });
+
+      await act(async () => { await result.current.toggleVideo(); });
+      expect(videoCaptures()).toHaveLength(0);
+
+      const { effect, processed } = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(effect); });
+      await waitFor(() => expect(result.current.localStream!.getVideoTracks()).toEqual([processed]));
+    });
+
+    it('a failed switch to a new effect turns the live camera off instead of sending it raw', async () => {
+      const { result } = mount();
+      await waitForSetup();
+      const raw = result.current.localStream!.getVideoTracks()[0];
+      const first = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(first.effect); });
+      act(() => { result.current.holdVideoForEffect(); });
+
+      await act(async () => { await result.current.abandonVideoEffect(); });
+      await act(async () => { await result.current.setVideoEffect(null); });
+
+      expect(raw.stop).toHaveBeenCalled();
+      expect(result.current.localVideoOn).toBe(false);
+      expect(result.current.localStream!.getVideoTracks()).toEqual([]);
+    });
+
+    it('an effect chosen while the camera is off applies when it comes back on', async () => {
+      const { result } = mount({ startAudioOn: true, startVideoOn: false });
+      await waitForSetup();
+      const { effect, processed } = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(effect); });
+      expect(effect.apply).not.toHaveBeenCalled();
+
+      await act(async () => { await result.current.toggleVideo(); });
+
+      expect(effect.apply).toHaveBeenCalled();
+      expect(result.current.localStream!.getVideoTracks()).toEqual([processed]);
+    });
+  });
+
+  it('exposes send + receive transport stats for connection-quality monitoring', async () => {
+    const { result } = mount();
+    await waitForSetup();
+    const reports = await result.current.getConnectionStats();
+    expect(reports.map((r: any) => [...r.keys()][0]).sort()).toEqual(['recv-stat', 'send-stat']);
+  });
+
+  describe('data saver (stop incoming video)', () => {
+    it('pauses camera video consumers, keeps audio, and resumes on demand', async () => {
+      const { result } = mount();
+      await waitForSetup();
+      await consumePeer(result, { producerId: 'p-vid', socketId: 'peer-1', kind: 'video' });
+      await consumePeer(result, { producerId: 'p-aud', socketId: 'peer-1', kind: 'audio' });
+      H.request.mockClear();
+
+      await act(async () => { await result.current.setReceiveVideo(false); });
+      expect(result.current.receiveVideo).toBe(false);
+      expect(H.request).toHaveBeenCalledWith('sfu-pause-consumer', { consumerId: 'consumer-p-vid' });
+      expect(H.request).not.toHaveBeenCalledWith('sfu-pause-consumer', { consumerId: 'consumer-p-aud' });
+
+      await act(async () => { await result.current.setReceiveVideo(true); });
+      expect(H.request).toHaveBeenCalledWith('sfu-resume-consumer', { consumerId: 'consumer-p-vid' });
+    });
+
+    it('leaves new camera video paused while data saver is on', async () => {
+      const { result } = mount();
+      await waitForSetup();
+      await act(async () => { await result.current.setReceiveVideo(false); });
+      H.request.mockClear();
+      await consumePeer(result, { producerId: 'p-late', socketId: 'peer-2', kind: 'video' });
+      expect(H.request).not.toHaveBeenCalledWith('sfu-resume-consumer', { consumerId: 'consumer-p-late' });
+    });
+  });
+
+  it('a camera click made before media setup finishes is honoured, not dropped', async () => {
+    let releaseMic: (s: any) => void = () => {};
+    (navigator.mediaDevices.getUserMedia as any).mockImplementation((constraints: MediaStreamConstraints) => {
+      if (constraints.audio) return new Promise((resolve) => { releaseMic = resolve; });
+      return Promise.resolve(new FakeMediaStream([fakeTrack('video', 'cam-1')]));
+    });
+    const { result } = mount({ startAudioOn: false, startVideoOn: false });
+
+    await act(async () => { await result.current.toggleVideo(); });
+    await act(async () => { releaseMic(new FakeMediaStream([fakeTrack('audio', 'mic-1')])); await Promise.resolve(); });
+
+    await waitFor(() => expect(result.current.localVideoOn).toBe(true));
+    expect(result.current.localStream?.getVideoTracks()).toHaveLength(1);
+  });
 });
+

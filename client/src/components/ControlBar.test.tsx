@@ -51,12 +51,6 @@ function makeProps(overrides: Partial<ControlBarProps> = {}): ControlBarProps {
     onTogglePeople: vi.fn(),
     layoutMode: 'auto',
     onLayoutChange: vi.fn(),
-    soundEnabled: true,
-    onToggleSound: vi.fn(),
-    pipSupported: false,
-    pipActive: false,
-    onTogglePip: vi.fn(),
-    onCopyLink: vi.fn(),
     onLeave: vi.fn(),
     micGain: 1,
     onMicGainChange: vi.fn(),
@@ -270,29 +264,20 @@ describe('ControlBar', () => {
       expect(props.onLeave).toHaveBeenCalledTimes(1);
     });
 
-    it('groups overflow actions and has no screenshot entry', () => {
-      const props = renderBar({ pipSupported: true, pipActive: false, soundEnabled: true });
+    it('the More menu holds only what the room passes in (no built-in clutter)', () => {
+      renderBar({
+        moreItems: [
+          { key: 'a', label: 'Backgrounds and effects', icon: null, onClick: vi.fn() },
+          { key: 'b', label: 'Settings', icon: null, onClick: vi.fn() },
+        ],
+      });
 
       fireEvent.click(btn('More options'));
       const menu = screen.getByRole('menu');
-
-      expect(within(menu).queryByText('Take screenshot')).not.toBeInTheDocument();
-      expect(within(menu).queryByText(/screenshot/i)).not.toBeInTheDocument();
-
-      expect(within(menu).getByRole('menuitem', { name: /copy meeting link/i })).toBeInTheDocument();
-      expect(within(menu).getByRole('menuitem', { name: /open mini player/i })).toBeInTheDocument();
-      expect(within(menu).getByRole('menuitem', { name: /sound effects/i })).toHaveTextContent('On');
-      expect(within(menu).queryByRole('menuitem', { name: /leave call/i })).not.toBeInTheDocument();
-
       const items = within(menu).getAllByRole('menuitem').map((el) => el.textContent);
-      expect(items).toEqual([
-        'Copy meeting link',
-        'Open mini player',
-        'Sound effectsOn',
-      ]);
-
-      fireEvent.click(within(menu).getByRole('menuitem', { name: /copy meeting link/i }));
-      expect(props.onCopyLink).toHaveBeenCalledTimes(1);
+      expect(items).toEqual(['Backgrounds and effects', 'Settings']);
+      expect(within(menu).queryByText(/screenshot/i)).not.toBeInTheDocument();
+      expect(within(menu).queryByRole('menuitem', { name: /leave call/i })).not.toBeInTheDocument();
     });
 
   });
@@ -403,4 +388,81 @@ describe('ControlBar', () => {
       expect(screen.getByRole('status')).toHaveTextContent('Presenting your screen');
     });
   });
+
+  describe('extra More-menu items', () => {
+    it('renders injected items and invokes their handler', () => {
+      const onClick = vi.fn();
+      renderBar({ moreItems: [{ key: 'shortcuts', label: 'Keyboard shortcuts', icon: null, onClick }] });
+
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /keyboard shortcuts/i }));
+
+      expect(onClick).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('activities', () => {
+    it('shows an Activities toggle with an unseen badge when wired', () => {
+      const props = renderBar({ onToggleActivities: vi.fn(), showActivities: false, activitiesBadge: 2 });
+      const button = screen.getByRole('button', { name: 'Show activities' });
+      expect(button).toHaveTextContent('2');
+      fireEvent.click(button);
+      expect(props.onToggleActivities).toHaveBeenCalled();
+    });
+
+    it('is hidden when not wired', () => {
+      renderBar();
+      expect(screen.queryByRole('button', { name: /activities/i })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('host controls', () => {
+    it('disables presenting and reactions with the reason', () => {
+      renderBar({ shareDisabledReason: 'Presenting is turned off by the host', reactDisabledReason: 'Reactions are turned off by the host' });
+      expect(screen.queryByRole('button', { name: 'Present now' })).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Presenting is turned off by the host')).toBeInTheDocument();
+      expect(screen.getByLabelText('Reactions are turned off by the host')).toBeInTheDocument();
+    });
+
+    it('disables the phone React tile when the host turns reactions off', () => {
+      isMobile = true;
+      const props = renderBar({ reactDisabledReason: 'Reactions are turned off by the host' });
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+      const react = screen.getByRole('menuitem', { name: /react/i });
+      expect(react).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(react);
+      expect(props.onReact).not.toHaveBeenCalled();
+    });
+  });
+
+
+  describe('phone layout', () => {
+    it('keeps only the essentials in the bar and moves the rest into More', () => {
+      isMobile = true;
+      try {
+        const props = renderBar({ onToggleActivities: vi.fn(), activitiesBadge: 1 });
+        for (const name of ['Raise hand', 'Show people', 'Show activities']) {
+          expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+        }
+        expect(screen.getByRole('button', { name: 'Turn off microphone' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Show chat' })).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+        // Phone extras render as a compact row of tiles at the top of the menu.
+        const tiles = screen.getAllByRole('menuitem').filter((el) => el.dataset.tile === 'true').map((el) => el.textContent);
+        expect(tiles).toEqual(['Raise hand', 'People', 'Polls', 'React', 'Transcript', 'Audio']);
+        fireEvent.click(screen.getByRole('menuitem', { name: /raise hand/i }));
+        expect(props.onToggleHand).toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: /people/i }));
+        expect(props.onTogglePeople).toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: /polls/i }));
+        expect(props.onToggleActivities).toHaveBeenCalled();
+      } finally {
+        isMobile = false;
+      }
+    });
+  });
 });
+

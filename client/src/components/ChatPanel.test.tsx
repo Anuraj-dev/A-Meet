@@ -237,6 +237,52 @@ describe('ChatPanel', () => {
     });
   });
 
+  describe('private message recipient', () => {
+    function renderComposer(props: { departedRecipient?: { id: string; name: string } | null; onSend?: (e: FormEvent) => void; onRecipientChange?: (id: string | null) => void }) {
+      const onSend = props.onSend ?? vi.fn((e: FormEvent) => e.preventDefault());
+      render(
+        <ThemeProvider theme={theme}>
+          <ChatPanel
+            messages={[]}
+            input="secret plan"
+            setInput={vi.fn()}
+            onSend={onSend}
+            sending={false}
+            currentUserId="me"
+            onClose={vi.fn()}
+            recipients={[{ id: 'u-carol', name: 'Carol' }]}
+            recipientId={null}
+            departedRecipient={props.departedRecipient}
+            onRecipientChange={props.onRecipientChange ?? vi.fn()}
+          />
+        </ThemeProvider>,
+      );
+      return { onSend };
+    }
+
+    it('shows that the chosen recipient left and blocks sending the private draft', () => {
+      const { onSend } = renderComposer({ departedRecipient: { id: 'u-bob', name: 'Bob' } });
+
+      expect(screen.getByText(/Bob left the meeting/i)).toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: 'Send to' })).toHaveTextContent('Bob (left)');
+      expect(screen.queryByPlaceholderText('Send a message to everyone')).not.toBeInTheDocument();
+      expect(sendButton()).toBeDisabled();
+
+      fireEvent.submit(sendButton().closest('form')!);
+      expect(onSend).not.toHaveBeenCalled();
+    });
+
+    it('lets the user explicitly switch a departed draft to everyone', async () => {
+      const onRecipientChange = vi.fn();
+      renderComposer({ departedRecipient: { id: 'u-bob', name: 'Bob' }, onRecipientChange });
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Send to' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'Everyone' }));
+
+      expect(onRecipientChange).toHaveBeenCalledWith(null);
+    });
+  });
+
   describe('empty / whitespace guard', () => {
     it('disables the send button and does not send when the input is empty', () => {
       const onSendSpy = vi.fn();
@@ -1060,5 +1106,125 @@ describe('ChatPanel', () => {
       expect(screen.queryByRole('link')).not.toBeInTheDocument();
       expect(screen.getByText((_m, el) => el?.tagName === 'P' && el.textContent === text)).toBeInTheDocument();
     });
+  });
+});
+
+describe('ChatPanel — private messages', () => {
+  const base = {
+    input: 'hi', setInput: vi.fn(), onSend: vi.fn((e: FormEvent) => e.preventDefault()), sending: false,
+    currentUserId: 'me', onClose: vi.fn(),
+  };
+  const people = [{ id: 'bob', name: 'Bob' }, { id: 'cara', name: 'Cara' }];
+
+  it('labels private messages with who they are to / from', () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <ChatPanel
+          {...base}
+          messages={[
+            { type: 'chat', id: '1', text: 'secret', ts: 0, sender: { id: 'me', name: 'Me' }, to: { id: 'bob', name: 'Bob' } },
+            { type: 'chat', id: '2', text: 'reply', ts: 0, sender: { id: 'bob', name: 'Bob' }, to: { id: 'me', name: 'Me' } },
+          ]}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText('Privately to Bob')).toBeInTheDocument();
+    expect(screen.getByText('Privately from Bob')).toBeInTheDocument();
+  });
+
+  it('picks a recipient and updates the composer placeholder', () => {
+    const onRecipientChange = vi.fn();
+    const { rerender } = render(
+      <ThemeProvider theme={theme}>
+        <ChatPanel {...base} messages={[]} recipients={people} recipientId={null} onRecipientChange={onRecipientChange} />
+      </ThemeProvider>,
+    );
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /send to/i }));
+    fireEvent.click(screen.getByRole('option', { name: 'Cara' }));
+    expect(onRecipientChange).toHaveBeenCalledWith('cara');
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <ChatPanel {...base} messages={[]} recipients={people} recipientId="cara" onRecipientChange={onRecipientChange} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByPlaceholderText('Send a private message to Cara')).toBeInTheDocument();
+  });
+
+  it('"Reply privately" on someone else\'s message selects them', () => {
+    const onRecipientChange = vi.fn();
+    render(
+      <ThemeProvider theme={theme}>
+        <ChatPanel
+          {...base}
+          recipients={people}
+          recipientId={null}
+          onRecipientChange={onRecipientChange}
+          messages={[{ type: 'chat', id: '9', text: 'hey all', ts: 0, sender: { id: 'bob', name: 'Bob' } }]}
+        />
+      </ThemeProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reply privately to Bob' }));
+    expect(onRecipientChange).toHaveBeenCalledWith('bob');
+  });
+});
+
+describe('ChatPanel — reactions and pins', () => {
+  const base = {
+    input: '', setInput: vi.fn(), onSend: vi.fn((e: FormEvent) => e.preventDefault()), sending: false,
+    currentUserId: 'me', onClose: vi.fn(),
+  };
+  const message = { type: 'chat' as const, id: 'm1', text: 'ship friday?', ts: 0, sender: { id: 'bob', name: 'Bob' } };
+  const wrap = (ui: React.ReactElement) => render(<ThemeProvider theme={theme}>{ui}</ThemeProvider>);
+
+  it('shows reaction counts and toggles yours', () => {
+    const onReact = vi.fn();
+    wrap(<ChatPanel {...base} onReact={onReact} messages={[{ ...message, reactions: { '👍': [{ id: 'me', name: 'Me' }, { id: 'cara', name: 'Cara' }] } }]} />);
+    const chip = screen.getByRole('button', { name: /👍 2/ });
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(chip);
+    expect(onReact).toHaveBeenCalledWith('m1', '👍');
+  });
+
+  it('adds a new reaction from the picker', () => {
+    const onReact = vi.fn();
+    wrap(<ChatPanel {...base} onReact={onReact} messages={[message]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add reaction to message from Bob' }));
+    fireEvent.click(screen.getByRole('button', { name: 'React 🎉' }));
+    expect(onReact).toHaveBeenCalledWith('m1', '🎉');
+  });
+
+  it('shows the pinned message to everyone', () => {
+    wrap(<ChatPanel {...base} messages={[]} pinned={{ ...message }} />);
+    const banner = screen.getByRole('region', { name: 'Pinned message' });
+    expect(banner).toHaveTextContent('ship friday?');
+    expect(screen.queryByRole('button', { name: /unpin/i })).not.toBeInTheDocument();
+  });
+
+  it('the admin pins a message and can unpin it', () => {
+    const onPin = vi.fn();
+    const { rerender } = wrap(<ChatPanel {...base} canPin onPin={onPin} messages={[message]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pin message from Bob' }));
+    expect(onPin).toHaveBeenCalledWith('m1');
+    rerender(<ThemeProvider theme={theme}><ChatPanel {...base} canPin onPin={onPin} messages={[message]} pinned={message} /></ThemeProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Unpin message' }));
+    expect(onPin).toHaveBeenCalledWith(null);
+  });
+
+  it('private messages cannot be pinned', () => {
+    wrap(<ChatPanel {...base} canPin onPin={vi.fn()} messages={[{ ...message, to: { id: 'me', name: 'Me' } }]} />);
+    expect(screen.queryByRole('button', { name: /pin message/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('ChatPanel — chat turned off', () => {
+  it('replaces the composer with the reason', () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <ChatPanel messages={[]} input="" setInput={vi.fn()} onSend={vi.fn()} sending={false} currentUserId="me" onClose={vi.fn()} disabledReason="The host has turned off chat" />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText('The host has turned off chat')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/send a message/i)).not.toBeInTheDocument();
   });
 });

@@ -20,12 +20,14 @@ import {
   CloseRounded as CloseIcon,
   EventNoteRounded as EventNoteIcon,
 } from "@mui/icons-material";
+import { useNewMeetingShortcut } from "../hooks/useNewMeetingShortcut";
 import { useAuth } from "../context/AuthContext";
 import api from "../api/axios";
 import BrandMark from "../components/BrandMark";
 import EtherealShadow from "../components/EtherealShadow";
 import ScheduleMeetingDialog from "../components/ScheduleMeetingDialog";
 import UpcomingMeetings from "../components/UpcomingMeetings";
+import FeatureStrip from "../components/FeatureStrip";
 import type { RoomMetadataDto, ScheduledMeetingDto } from "@a-meet/contracts";
 // Warm graphite + ember + dusty sage. Smoke, not glow. Shared with the lobby.
 import { DK } from "../theme/theme";
@@ -88,6 +90,8 @@ export default function LandingPage() {
       setCreating(false);
     }
   }
+
+  useNewMeetingShortcut(Boolean(user), () => { void handleNewMeeting(); });
 
   function openSchedule() {
     setEditingMeeting(null);
@@ -461,6 +465,8 @@ export default function LandingPage() {
             </Button>
           </Box>
         )}
+
+        <FeatureStrip />
       </Box>
 
       {/* Footer — pinned, out of flow so the page never scrolls */}

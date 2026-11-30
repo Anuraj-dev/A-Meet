@@ -8,6 +8,29 @@ import {
 import type { TypographyProps } from '@mui/material';
 import {
   ContentCopy as ContentCopyIcon,
+  Keyboard as KeyboardIcon,
+  Search as SearchIcon,
+  SettingsOutlined as SettingsIcon,
+  MicNone as MicNoneIcon,
+  VideocamOutlined as VideocamOutlinedIcon,
+  PresentToAll as PresentToAllIcon,
+  PanToolOutlined as PanToolOutlinedIcon,
+  ChatBubbleOutlined as ChatBubbleOutlineIcon,
+  HowToVote as PollIcon,
+  DescriptionOutlined as DescriptionOutlinedIcon,
+  GridView as GridViewIcon,
+  PictureInPictureAlt as PipIcon,
+  CallEnd as CallEndIcon,
+  AdminPanelSettings as HostControlsIcon,
+  VideocamOff as NoIncomingVideoIcon,
+  PersonOff as HideSelfIcon,
+  MeetingRoom as BreakoutIcon,
+  FactCheck as AttendanceIcon,
+  BlurOn as BlurIcon,
+  Lock as LockIcon,
+  Draw as WhiteboardIcon,
+  FiberManualRecord as RecordIcon,
+  StopCircle as StopRecordIcon,
   NavigateBefore as NavigateBeforeIcon,
   NavigateNext as NavigateNextIcon,
   PeopleAlt as PeopleAltIcon,
@@ -24,6 +47,35 @@ import { useReactions } from '../hooks/useReactions';
 import { useHostModeration } from '../hooks/useHostModeration';
 import { useRoomLayout } from '../hooks/useRoomLayout';
 import { useScreenShare } from '../hooks/useScreenShare';
+import { useCallShortcuts } from '../hooks/useCallShortcuts';
+import { useCollab } from '../hooks/useCollab';
+import { formatDuration, useTalkTime } from '../hooks/useTalkTime';
+import { useRecorder } from '../hooks/useRecorder';
+import { useMeetingNotes } from '../hooks/useMeetingNotes';
+import { shareBlockedReason } from '../utils/share-policy';
+import { useHandQueue } from '../hooks/useHandQueue';
+import { useAutoLowerHand } from '../hooks/useAutoLowerHand';
+import { useMutedSpeechHint } from '../hooks/useMutedSpeechHint';
+import { useFirstRunTip } from '../hooks/useFirstRunTip';
+import BackgroundPicker from '../components/BackgroundPicker';
+import {
+  BACKGROUND_PREF_KEY, LEGACY_BLUR_KEY, parseBackgroundChoice, type BackgroundChoice,
+} from '../utils/background-choice';
+import KnockRequests, { type KnockAnswer } from '../components/KnockRequests';
+import HostToolsDialog from '../components/HostToolsDialog';
+import SettingsDialog from '../components/SettingsDialog';
+import BreakoutDialog from '../components/BreakoutDialog';
+import CommandPalette, { type PaletteCommand } from '../components/CommandPalette';
+import { useBreakouts } from '../hooks/useBreakouts';
+import { useChatAudience } from '../hooks/useChatAudience';
+import { useDeferredAction } from '../hooks/useDeferredAction';
+import { downloadAttendance } from '../utils/attendance-csv';
+import { useConnectionQuality } from '../hooks/useConnectionQuality';
+import ConnectionBars from '../components/ConnectionBars';
+import ActivitiesPanel from '../components/ActivitiesPanel';
+import { useWhiteboard } from '../hooks/useWhiteboard';
+import WhiteboardBoard from '../components/WhiteboardBoard';
+import ShortcutsDialog from '../components/ShortcutsDialog';
 import VideoTile from '../components/VideoTile';
 import RemoteAudio from '../components/RemoteAudio';
 import RtcStatsOverlay from '../components/RtcStatsOverlay';
@@ -40,18 +92,38 @@ import type { NotificationNote } from '../components/CallNotifications';
 import type {
   RoomMetadataDto,
   RoomUser,
+  KnockDto,
+  RoomPolicyDto,
   TranscriptContributorState,
   TranscriptEntry,
   TranscriptState,
 } from '@a-meet/contracts';
-import { playSound, isSoundEnabled, toggleSound } from '../services/sounds';
+import {
+  playSound, previewSound, isSoundEnabled, toggleSound, getSoundVolume, setSoundVolume,
+  isCategoryEnabled, setCategoryEnabled, setFocus,
+} from '../services/sounds';
+import { SOUND_CATEGORIES, createPresenceChimer, type SoundCategory } from '../services/sound-policy';
 import { appLogger } from '../utils/logger';
 import { downloadTranscript, mergeTranscriptEntries } from '../utils/transcript';
+
+// Video stage framed between the header and the control bar (rounded, lifted)
+// instead of bleeding to the window edges.
+const STAGE_FRAME_SX = {
+  position: 'absolute',
+  top: { xs: 60, sm: 68 },
+  left: { xs: 8, sm: 16 },
+  right: { xs: 8, sm: 16 },
+  bottom: { xs: 84, sm: 100 },
+  borderRadius: { xs: '18px', sm: '22px' },
+  overflow: 'hidden',
+  boxShadow: '0 24px 60px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06)',
+  bgcolor: 'tile.bg',
+} as const;
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '👏', '🎉'];
 const TRANSCRIPT_CONSENT_KEY = 'ameet:transcription-consent-v2';
 
-type ActivePanel = 'chat' | 'people' | 'transcript' | null;
+type ActivePanel = 'chat' | 'people' | 'transcript' | 'activities' | null;
 type ContributorViewState = {
   status: 'idle' | TranscriptContributorState['status'];
   provider: string | null;
@@ -86,6 +158,20 @@ function LiveClock(props: TypographyProps) {
   );
 }
 
+// Elapsed time since the meeting started (server clock origin, local ticking).
+function MeetingTimer({ startedAt, ...props }: TypographyProps & { startedAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <Typography {...props} aria-label="Meeting duration" sx={{ fontVariantNumeric: 'tabular-nums', ...props.sx }}>
+      {formatDuration(now - startedAt)}
+    </Typography>
+  );
+}
+
 export default function RoomPage() {
   const { roomId = '' } = useParams();
   const navigate = useNavigate();
@@ -102,11 +188,24 @@ export default function RoomPage() {
   const [input, setInput] = useState('');
   const [chatError, setChatError] = useState('');
   const [chatSendPending, setChatSendPending] = useState(false);
+  const [pinnedMessage, setPinnedMessage] = useState<ChatMessage | null>(null);
+  useEffect(() => {
+    const onReactions = ({ messageId, reactions }: { messageId: string; reactions: ChatMessage['reactions'] }) => {
+      setMessages((prev) => prev.map((m) => (m.type === 'chat' && m.id === messageId ? { ...m, reactions } : m)));
+    };
+    const onPinned = (msg: { id: string; sender: ChatMessage['sender']; text: string; sentAt: number } | null) => {
+      setPinnedMessage(msg ? { type: 'chat', id: msg.id, sender: msg.sender, text: msg.text, ts: msg.sentAt } : null);
+    };
+    socket.on('chat-reactions', onReactions);
+    socket.on('chat-pinned', onPinned);
+    return () => { socket.off('chat-reactions', onReactions); socket.off('chat-pinned', onPinned); };
+  }, []);
   // Single right rail: only one of Chat / People / Transcript is open at a time (Meet-style).
   const [activePanel, setActivePanel] = useState<ActivePanel>(null); // 'chat' | 'people' | 'transcript' | null
   const showChat = activePanel === 'chat';
   const showPeople = activePanel === 'people';
   const showTranscript = activePanel === 'transcript';
+  const showActivities = activePanel === 'activities';
   const [transcriptState, setTranscriptState] = useState<TranscriptState>({
     active: false, startedAt: null, startedBy: null, stoppedAt: null,
   });
@@ -120,16 +219,25 @@ export default function RoomPage() {
   // Host asked us to unmute — surfaced as a one-tap prompt (never forced).
   const [unmuteRequestFrom, setUnmuteRequestFrom] = useState<string | null>(null);
   const [forcedMuteCount, setForcedMuteCount] = useState(0);
-  const [reactionAnchor, setReactionAnchor] = useState<HTMLElement | null>(null);
   const [outputVolume, setOutputVolume] = useState(1);
   const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>({});
   const [controlsPinned, setControlsPinned] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [meetingEndedSnack, setMeetingEndedSnack] = useState(false);
+  const endedRedirect = useDeferredAction();
   const [soundEnabled, setSoundEnabled] = useState(() => isSoundEnabled());
+  const [soundVolume, setSoundVolumeState] = useState(() => getSoundVolume());
+  const [soundCategories, setSoundCategories] = useState(
+    () => Object.fromEntries(SOUND_CATEGORIES.map((c) => [c, isCategoryEnabled(c)])) as Record<SoundCategory, boolean>,
+  );
   const [isHost, setIsHost] = useState(false);
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [joinedAt] = useState(() => Date.now());
+  const joinedAtRef = useRef(joinedAt);
   // Bottom-left transient flashes: join/leave, chat previews, copy confirmation.
   const [notes, setNotes] = useState<RoomNotificationNote[]>([]);
   const noteIdRef = useRef(0);
@@ -145,16 +253,88 @@ export default function RoomPage() {
   useEffect(() => { userRef.current = user; }, [user]);
   const peerStatesRef = useRef<Record<string, PeerState>>({});
 
-  // Reaction feature (per-tile + floating stream + sound) lives in its own hook.
-  const { activeReactions, floatingReactions, sendReaction } = useReactions({
-    socket,
-    userRef,
-    peerStatesRef,
+  const { summary: meetingSummary, summarizing, summaryError, requestSummary } = useMeetingNotes(socket, roomId);
+  // Meeting lock + people asking to join (admin sees the requests).
+  const [roomLocked, setRoomLocked] = useState(false);
+  const [knocks, setKnocks] = useState<KnockDto[]>([]);
+  const knockIdsRef = useRef(new Set<string>());
+  useEffect(() => {
+    const onLock = ({ locked }: { locked: boolean }) => setRoomLocked(locked);
+    const onKnocks = (list: KnockDto[]) => {
+      if (list.some((k) => !knockIdsRef.current.has(k.requestId))) playSound('knock');
+      knockIdsRef.current = new Set(list.map((k) => k.requestId));
+      setKnocks(list);
+    };
+    const onDenied = () => navigate(`/lobby/${roomId}`, { replace: true });
+    socket.on('room-lock-state', onLock);
+    socket.on('knock-pending', onKnocks);
+    socket.on('join-denied', onDenied);
+    return () => {
+      socket.off('room-lock-state', onLock);
+      socket.off('knock-pending', onKnocks);
+      socket.off('join-denied', onDenied);
+    };
+  }, [navigate, roomId]);
+  // Settles once the server confirms; the row stays listed until then. A
+  // rate-limited answer comes back with its wait so the card can send it again.
+  const respondToKnock = (knock: KnockDto, admit: boolean) => new Promise<KnockAnswer>((resolve) => {
+    const { socketId, requestId } = knock;
+    socket.timeout(8000).emit('knock-respond', { socketId, requestId, admit }, (err, response) => {
+      if (err || !response) {
+        pushNote({ kind: 'event', variant: 'info', text: "Couldn't reach the server — try again" });
+        return resolve({ ok: false });
+      }
+      if ('error' in response && response.error) {
+        if (typeof response.retryAfterMs === 'number') return resolve({ ok: false, retryAfterMs: response.retryAfterMs });
+        pushNote({ kind: 'event', variant: 'info', text: response.error });
+        return resolve({ ok: false });
+      }
+      setKnocks((prev) => prev.filter((k) => k.requestId !== requestId));
+      return resolve({ ok: true });
+    });
   });
+  const toggleRoomLock = () => {
+    const next = !roomLocked;
+    socket.emit('room-lock', { locked: next }, (response) => {
+      if (response && 'error' in response && response.error) { pushNote({ kind: 'event', variant: 'info', text: response.error }); return; }
+      pushNote({ kind: 'event', variant: 'info', text: next ? 'Meeting locked — new people must ask to join' : 'Meeting unlocked' });
+    });
+  };
+  const [meetingStartedAt, setMeetingStartedAt] = useState<number | null>(null);
+  useEffect(() => {
+    const onClock = ({ startedAt }: { startedAt: number }) => setMeetingStartedAt(startedAt);
+    socket.on('meeting-clock', onClock);
+    return () => { socket.off('meeting-clock', onClock); };
+  }, []);
+
+  // Polls + Q&A (server-authoritative; per-user tailored state).
+  const collab = useCollab(socket);
+  const { markSeen: markActivitiesSeen } = collab;
+  useEffect(() => { if (showActivities) markActivitiesSeen(); }, [showActivities, markActivitiesSeen, collab.unseen]);
+
+  // Shared whiteboard. Anyone can start it; each viewer may hide it locally.
+  const {
+    state: wbState, strokes: wbStrokes, version: wbVersion,
+    draw: wbDraw, undo: wbUndo, open: wbOpen, close: wbClose, clear: wbClear,
+  } = useWhiteboard(socket, user?.id);
+  const [wbHidden, setWbHidden] = useState(false);
+  const wbOpenerId = wbState.active ? wbState.openedBy?.id ?? null : null;
+  const [prevWbOpener, setPrevWbOpener] = useState<string | null>(null);
+  if (prevWbOpener !== wbOpenerId) {
+    // A (re)started board surfaces for everyone again.
+    setPrevWbOpener(wbOpenerId);
+    if (wbOpenerId) setWbHidden(false);
+  }
+  const showWhiteboard = wbState.active && !wbHidden;
+
   // Plays the join chime once for THIS user on their own entry. Guarded so the
   // re-`room-users` we receive on every reconnect (network blip) doesn't replay
   // it — Meet only chimes when you actually arrive, not on each reconnect.
   const selfJoinChimeRef = useRef(false);
+  // Join/leave chimes: one per burst, none in large meetings (see sound-policy).
+  const [presenceChime] = useState(() => createPresenceChimer((kind) => playSound(kind)));
+  const userCountRef = useRef(0);
+  useEffect(() => { userCountRef.current = users.length; }, [users.length]);
 
   // The backend persists the creator as the meeting's admin. Re-evaluate this
   // on every room/user change (including a leave + rejoin) instead of relying
@@ -208,7 +388,51 @@ export default function RoomPage() {
     return () => { Object.values(timers).forEach(clearTimeout); };
   }, []);
 
+  const [policy, setPolicy] = useState<RoomPolicyDto>({ allowChat: true, allowScreenShare: true, allowReactions: true });
+  const [hostControlsOpen, setHostControlsOpen] = useState(false);
+  const policyRef = useRef(policy);
+  useEffect(() => {
+    const onPolicy = (next: RoomPolicyDto) => {
+      const prev = policyRef.current;
+      policyRef.current = next;
+      setPolicy(next);
+      const changes: string[] = [];
+      if (prev.allowChat !== next.allowChat) changes.push(`chat ${next.allowChat ? 'on' : 'off'}`);
+      if (prev.allowScreenShare !== next.allowScreenShare) changes.push(`presenting ${next.allowScreenShare ? 'on' : 'off'}`);
+      if (prev.allowReactions !== next.allowReactions) changes.push(`reactions ${next.allowReactions ? 'on' : 'off'}`);
+      if (changes.length) pushNote({ kind: 'event', variant: 'info', text: `The host turned ${changes.join(', ')}` });
+    };
+    socket.on('room-policy', onPolicy);
+    return () => { socket.off('room-policy', onPolicy); };
+  }, [pushNote]);
+  const changePolicy = (patch: Partial<RoomPolicyDto>) => {
+    socket.emit('room-policy-set', patch, (response) => {
+      if (response && 'error' in response && response.error) pushNote({ kind: 'event', variant: 'info', text: response.error });
+    });
+  };
+
+  // Backgrounds & effects (lazy-loads the segmentation model on first use).
+  const [background, setBackground] = useState<BackgroundChoice>(() => {
+    try { return parseBackgroundChoice(localStorage.getItem(BACKGROUND_PREF_KEY), localStorage.getItem(LEGACY_BLUR_KEY)); }
+    catch { return { kind: 'none' }; }
+  });
+
+  // Reaction feature (per-tile + floating stream + sound + picker) lives in its
+  // own hook, gated by the host's reactions policy.
+  const canReact = isHost || policy.allowReactions;
+  const {
+    activeReactions, floatingReactions, sendReaction,
+    pickerAnchor: reactionAnchor, openPicker: openReactionPicker, closePicker: closeReactionPicker,
+  } = useReactions({
+    socket,
+    userRef,
+    peerStatesRef,
+    allowed: canReact,
+  });
+
   const devices = {
+    // A saved background holds the camera until it is ready: never publish raw first.
+    videoEffectPending: background.kind !== 'none',
     videoDeviceId: locationState?.videoDeviceId,
     audioDeviceId: locationState?.audioDeviceId,
     startVideoOn: locationState?.startVideoOn ?? false,
@@ -223,7 +447,103 @@ export default function RoomPage() {
     micGain, setMicGain,
     handRaised, toggleHand,
     activeSpeaker, socketConnected, mediaRecovery, retryMedia, permissionDenied, rtcStats,
+    setVideoEffect, holdVideoForEffect, abandonVideoEffect, getConnectionStats, receiveVideo, setReceiveVideo,
   } = useMediasoup(roomId, devices);
+  // Hide your own tile from your view (others still see you).
+  const [hideSelf, setHideSelf] = useState(() => { try { return localStorage.getItem('ameet:hide-self') === '1'; } catch { return false; } });
+  const toggleHideSelf = () => setHideSelf((v) => {
+    try { localStorage.setItem('ameet:hide-self', v ? '0' : '1'); } catch { /* session only */ }
+    return !v;
+  });
+  const connection = useConnectionQuality(getConnectionStats, {
+    onPoor: () => pushNote({ kind: 'event', variant: 'info', text: 'Your connection is unstable — try turning off your camera', duration: 8000 }),
+  });
+
+  const [backgroundOpen, setBackgroundOpen] = useState(false);
+  const [backgroundLoading, setBackgroundLoading] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    if (background.kind === 'none') { void setVideoEffect(null); return undefined; }
+    holdVideoForEffect();
+    const loadImage = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    });
+    void import('../services/background-blur')
+      .then(async ({ createBackgroundEffect, renderPreset }) => {
+        if (background.kind === 'blur') return createBackgroundEffect({ mode: 'blur', blurPx: background.strength === 'light' ? 6 : 14 });
+        const image = background.kind === 'preset' ? renderPreset(background.id) : await loadImage(background.dataUrl);
+        if (!image) throw new Error('Unknown background');
+        return createBackgroundEffect({ mode: 'image', image });
+      })
+      .then((effect) => { if (!cancelled) return setVideoEffect(effect); return undefined; })
+      .catch(() => {
+        if (cancelled) return;
+        // No silent raw fallback: the camera stays (or goes) off.
+        void abandonVideoEffect();
+        setBackground({ kind: 'none' });
+        pushNote({ kind: 'event', variant: 'info', text: "Background effects aren't available in this browser, so your camera is off" });
+      })
+      .finally(() => { if (!cancelled) setBackgroundLoading(false); });
+    return () => { cancelled = true; };
+  }, [background, setVideoEffect, holdVideoForEffect, abandonVideoEffect, pushNote]);
+  const chooseBackground = (choice: BackgroundChoice) => {
+    try {
+      localStorage.setItem(BACKGROUND_PREF_KEY, JSON.stringify(choice));
+      localStorage.removeItem(LEGACY_BLUR_KEY);
+    } catch { /* too large (custom image) or storage blocked — session only */ }
+    setBackgroundLoading(choice.kind !== 'none');
+    setBackground(choice);
+  };
+  const talkTime = useTalkTime(activeSpeaker);
+
+  // Breakout rooms: follow assignments; carry mic/camera state between rooms.
+  const mediaSnapshot = useRef({ audioOn: false, videoOn: false, videoDeviceId: devices.videoDeviceId, audioDeviceId: devices.audioDeviceId });
+  const breakoutNote = useCallback((text: string) => pushNote({ kind: 'event', variant: 'info', text, duration: 8000 }), [pushNote]);
+  const breakouts = useBreakouts(socket, { navigate, onMessage: breakoutNote, media: mediaSnapshot });
+  const [breakoutOpen, setBreakoutOpen] = useState(false);
+  const parentRoomId = roomMeta?.parentRoomId ?? null;
+  const goToRoom = (target: string) => {
+    const m = mediaSnapshot.current;
+    navigate(`/room/${target}`, { state: { fromLobby: true, startAudioOn: m.audioOn, startVideoOn: m.videoOn, videoDeviceId: m.videoDeviceId, audioDeviceId: m.audioDeviceId } });
+  };
+
+  // Local recording + room-wide "who is recording" transparency.
+  const [recorders, setRecorders] = useState<Array<{ id: string; name: string }>>([]);
+  const recordersRef = useRef<Array<{ id: string; name: string }>>([]);
+  // Bumped on every confirmed join (room-users), including rejoins after a reconnect.
+  const [joinEpoch, setJoinEpoch] = useState(0);
+  useEffect(() => {
+    const onRecording = ({ recorders: list }: { recorders: Array<{ id: string; name: string }> }) => {
+      const prev = recordersRef.current;
+      list
+        .filter((r) => r.id !== userIdRef.current && !prev.some((p) => p.id === r.id))
+        .forEach((r) => pushNote({ kind: 'event', variant: 'info', text: `${r.name} started recording this meeting` }));
+      recordersRef.current = list;
+      setRecorders(list);
+    };
+    socket.on('recording-update', onRecording);
+    return () => { socket.off('recording-update', onRecording); };
+  }, [pushNote]);
+  const recorder = useRecorder({
+    micTrack: localStream?.getAudioTracks()[0] ?? null,
+    micMuted: !localAudioOn,
+    fileBase: roomId,
+    onStateChange: (recording) => socket.emit('recording-state', { recording }),
+    joinEpoch,
+  });
+  const handleToggleRecording = async () => {
+    if (recorder.recording) {
+      recorder.stop();
+      pushNote({ kind: 'event', variant: 'info', text: 'Recording saved to your downloads' });
+      return;
+    }
+    pushNote({ kind: 'event', variant: 'info', text: 'Pick "This tab" and keep "Share tab audio" on to record everyone' });
+    const err = await recorder.start();
+    if (err) pushNote({ kind: 'event', variant: 'info', text: err });
+  };
 
   const sendTranscriptAudio = useCallback((audio: ArrayBuffer) => {
     socket.emit('transcript-audio', audio);
@@ -331,6 +651,7 @@ export default function RoomPage() {
 
     socket.on('room-users', (list) => {
       setUsers(list);
+      setJoinEpoch((n) => n + 1);
       // Chime for our own arrival (Meet plays the join sound when YOU enter too).
       // Only the joiner receives room-users, and we fire just once per visit.
       if (!selfJoinChimeRef.current) {
@@ -342,13 +663,13 @@ export default function RoomPage() {
       setUsers((prev) => (prev.some((x) => x.id === u.id) ? prev : [...prev, u]));
       setMessages((prev) => [...prev, { type: 'event', text: `${u.name} joined`, ts: Date.now() }]);
       pushNote({ kind: 'event', variant: 'join', name: u.name, avatar: u.avatar });
-      playSound('join');
+      presenceChime('join', userCountRef.current + 1);
     });
     socket.on('user-left', (u) => {
       setUsers((prev) => prev.filter((x) => x.id !== u.id));
       setMessages((prev) => [...prev, { type: 'event', text: `${u.name} left`, ts: Date.now() }]);
       pushNote({ kind: 'event', variant: 'leave', name: u.name, avatar: u.avatar });
-      playSound('leave');
+      presenceChime('leave', Math.max(0, userCountRef.current - 1));
     });
     socket.on('chat-message', (msg) => {
       setMessages((prev) => [...prev, {
@@ -358,6 +679,7 @@ export default function RoomPage() {
         sender: msg.sender,
         text: msg.text,
         ts: msg.sentAt,
+        to: msg.to,
       }]);
       const fromOther = msg.sender?.id !== userIdRef.current;
       if (fromOther) playSound('message');
@@ -368,7 +690,7 @@ export default function RoomPage() {
           kind: 'chat',
           name: msg.sender?.name,
           avatar: msg.sender?.avatar,
-          text: msg.text,
+          text: msg.to ? `(privately) ${msg.text}` : msg.text,
           duration: 6000,
         });
       }
@@ -410,7 +732,7 @@ export default function RoomPage() {
     });
     socket.on('sfu-meeting-ended', () => {
       setMeetingEndedSnack(true);
-      setTimeout(() => navigate('/'), 2500);
+      endedRedirect.schedule(() => navigate(`/left/${roomId}`, { replace: true, state: { reason: 'ended' } }), 1500);
     });
     // The `sfu-reaction` subscription lives in the useReactions hook.
     // Separate listener purely for the raise-hand cue (peers only; server
@@ -430,6 +752,7 @@ export default function RoomPage() {
       socket.off('transcript-segment');
       socket.off('transcript-contributor-state');
       socket.off('sfu-meeting-ended');
+      endedRedirect.cancel();
       socket.off('sfu-hand-raise-update', onPeerHandRaise);
       // Announce an intentional leave so peers see it instantly (this cleanup
       // runs on in-app navigation away — the "Leave call" button — not on a
@@ -451,10 +774,12 @@ export default function RoomPage() {
       pushNote({ kind: 'event', variant: 'info', text: 'You were muted by the meeting admin' });
     };
     const onUnmuteRequest = ({ by }: { by: string }) => setUnmuteRequestFrom(by ?? 'The meeting admin');
+    const onHandLowered = ({ by }: { by: string }) => pushNote({ kind: 'event', variant: 'info', text: `${by} lowered your hand` });
+    socket.on('sfu-hand-lowered', onHandLowered);
     const onRemoved = () => {
       playSound('callEnd');
       setMeetingEndedSnack(false);
-      navigate('/', { state: { removed: true } });
+      navigate(`/left/${roomId}`, { replace: true, state: { reason: 'removed' } });
     };
     socket.on('sfu-force-muted', onForceMuted);
     socket.on('sfu-unmute-request', onUnmuteRequest);
@@ -462,9 +787,10 @@ export default function RoomPage() {
     return () => {
       socket.off('sfu-force-muted', onForceMuted);
       socket.off('sfu-unmute-request', onUnmuteRequest);
+      socket.off('sfu-hand-lowered', onHandLowered);
       socket.off('sfu-removed', onRemoved);
     };
-  }, [localAudioOn, toggleAudio, navigate, pushNote]);
+  }, [localAudioOn, toggleAudio, navigate, pushNote, roomId]);
 
   const handleToggleChat = () => {
     setActivePanel((p) => {
@@ -476,14 +802,32 @@ export default function RoomPage() {
   const handleTogglePeople = () => {
     setActivePanel((p) => (p === 'people' ? null : 'people'));
   };
+  const handleChatReact = (messageId: string, emoji: string) => socket.emit('chat-react', { messageId, emoji });
+  const handleChatPin = (messageId: string | null) => {
+    socket.emit('chat-pin', { messageId }, (response) => {
+      if (response && 'error' in response && response.error) pushNote({ kind: 'event', variant: 'info', text: response.error });
+    });
+  };
+  const handleToggleActivities = () => {
+    setActivePanel((p) => (p === 'activities' ? null : 'activities'));
+  };
   const openChat = () => { setActivePanel('chat'); setUnreadCount(0); };
+
+  // Private chat targets: everyone else currently in the room (one row per person).
+  const chatRecipients = users
+    .filter((u) => u.id !== user?.id)
+    .map((u) => ({ id: u.id, name: u.name ?? 'Participant' }));
+  const chatAudience = useChatAudience(chatRecipients);
 
   function sendMessage(e: FormEvent) {
     e.preventDefault();
-    if (!input.trim() || chatSendPending) return;
+    // A DM whose recipient left stays private: never fall back to everyone.
+    const { target } = chatAudience;
+    if (!input.trim() || chatSendPending || target.kind === 'departed') return;
     const sentText = input;
     setChatSendPending(true);
-    socket.timeout(8000).emit('chat-message', { text: sentText }, (err, response) => {
+    const to = target.kind === 'private' ? target.recipient.id : null;
+    socket.timeout(8000).emit('chat-message', to ? { text: sentText, to } : { text: sentText }, (err, response) => {
       setChatSendPending(false);
       if (err || !response) {
         setChatError("Couldn't send — try again");
@@ -552,7 +896,7 @@ export default function RoomPage() {
   }
 
   function handleDownloadTranscript() {
-    downloadTranscript({ entries: transcriptEntries, roomId, meetingTitle });
+    downloadTranscript({ entries: transcriptEntries, roomId, meetingTitle, summary: meetingSummary });
     pushNote({ kind: 'event', variant: 'info', text: 'Shared transcript downloaded' });
   }
 
@@ -565,14 +909,50 @@ export default function RoomPage() {
   const handleToggleAudio = () => { playSound(localAudioOn ? 'toggleOff' : 'toggleOn'); toggleAudio(); };
   const handleToggleVideo = () => { playSound(localVideoOn ? 'toggleOff' : 'toggleOn'); toggleVideo(); };
   const handleToggleHand = () => { if (!handRaised) playSound('raiseHand'); toggleHand(); };
+  useFirstRunTip(socketConnected, () => pushNote({
+    kind: 'event',
+    variant: 'info',
+    text: isMobile
+      ? 'Tip: everything else lives under More (⋮)'
+      : 'Tip: press Ctrl+K to search every action · hold Space to talk while muted',
+    duration: 10_000,
+  }));
+  const [mutedHint, setMutedHint] = useState(false);
+  useMutedSpeechHint({
+    track: hasMic ? localStream?.getAudioTracks()[0] ?? null : null,
+    muted: !localAudioOn,
+    onHint: () => setMutedHint(true),
+  });
+  // Soften chat/reaction sounds while you present or talk.
+  const selfSpeaking = activeSpeaker === selfId && localAudioOn;
+  useEffect(() => {
+    setFocus({ presenting: isScreenSharing, speaking: selfSpeaking });
+  }, [isScreenSharing, selfSpeaking]);
+  useEffect(() => () => setFocus({ presenting: false, speaking: false }), []);
+  useAutoLowerHand({
+    handRaised,
+    speaking: activeSpeaker === selfId && localAudioOn,
+    lower: () => { toggleHand(); pushNote({ kind: 'event', variant: 'info', text: 'Your hand was lowered because you started speaking' }); },
+  });
+  const shareBlocked = shareBlockedReason({ isHost, allowScreenShare: policy.allowScreenShare });
   const handleToggleShare = () => {
-    if (isScreenSharing) { playSound('shareStop'); stopScreenShare(); }
-    else { playSound('shareStart'); shareScreen(); }
+    if (isScreenSharing) { playSound('shareStop'); stopScreenShare(); return; }
+    // Shared by the control bar and the command palette: check before the picker opens.
+    if (shareBlocked) { pushNote({ kind: 'event', variant: 'info', text: shareBlocked }); return; }
+    playSound('shareStart'); shareScreen();
   };
   const doLeave = (endForAll = false) => {
     playSound('callEnd');
     if (endForAll) socket.emit('sfu-end-meeting');
-    navigate('/');
+    navigate(`/left/${roomId}`, {
+      replace: true,
+      state: {
+        reason: endForAll ? 'ended' : 'left',
+        durationMs: Date.now() - joinedAtRef.current,
+        audioOn: mediaSnapshot.current.audioOn, // persistent choice, not a push-to-talk hold
+        videoOn: localVideoOn,
+      },
+    });
   };
   const handleLeave = () => {
     if (isHost) { setLeaveDialogOpen(true); return; }
@@ -584,6 +964,117 @@ export default function RoomPage() {
       pushNote({ kind: 'event', variant: 'info', text: "Couldn't open the mini player" }),
     );
   };
+
+  const shortcuts = useCallShortcuts({
+    audioOn: localAudioOn,
+    onToggleAudio: () => { if (hasMic) handleToggleAudio(); },
+    onToggleVideo: handleToggleVideo,
+    onToggleChat: handleToggleChat,
+    onTogglePeople: handleTogglePeople,
+    onToggleHand: handleToggleHand,
+    onShowHelp: () => setShortcutsOpen(true),
+    onOpenPalette: () => setPaletteOpen(true),
+  });
+  // Mic/camera carried into breakout moves: the persistent mic choice, never a
+  // push-to-talk hold (the next room can't see the key, so it would latch on).
+  useEffect(() => {
+    mediaSnapshot.current = { audioOn: localAudioOn && !shortcuts.isPushToTalkHeld(), videoOn: localVideoOn, videoDeviceId: devices.videoDeviceId, audioDeviceId: devices.audioDeviceId };
+  });
+
+  const reportWb = (error: string | null) => {
+    if (error) pushNote({ kind: 'event', variant: 'info', text: error });
+    return error;
+  };
+  const handleWhiteboardItem = async () => {
+    if (!wbState.active) { reportWb(await wbOpen()); return; }
+    setWbHidden((h) => !h);
+  };
+
+  const handleDownloadAttendance = () => {
+    socket.timeout(8000).emit('attendance-report', {}, (err, response) => {
+      if (err || !response) { pushNote({ kind: 'event', variant: 'info', text: "Couldn't reach the server — try again" }); return; }
+      if ('error' in response && response.error) { pushNote({ kind: 'event', variant: 'info', text: response.error }); return; }
+      if ('rows' in response) {
+        downloadAttendance(response.rows, roomId);
+        pushNote({ kind: 'event', variant: 'info', text: 'Attendance downloaded' });
+      }
+    });
+  };
+
+  // The More menu stays short: a few everyday actions, then one door each for
+  // host tools and personal settings. Everything is also searchable (Ctrl+K).
+  const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
+    {
+      key: 'background',
+      label: 'Backgrounds and effects',
+      secondary: backgroundLoading ? 'Loading…' : undefined,
+      icon: <BlurIcon fontSize="small" color={background.kind === 'none' ? undefined : 'primary'} />,
+      onClick: () => setBackgroundOpen(true),
+    },
+    {
+      key: 'whiteboard',
+      label: !wbState.active ? 'Whiteboard' : showWhiteboard ? 'Hide whiteboard' : 'Show whiteboard',
+      icon: <WhiteboardIcon fontSize="small" />,
+      onClick: () => { void handleWhiteboardItem(); },
+    },
+    ...(recorder.supported && !isMobile ? [{
+      key: 'record',
+      label: recorder.recording ? 'Stop recording' : 'Record meeting',
+      icon: recorder.recording ? <StopRecordIcon fontSize="small" color="error" /> : <RecordIcon fontSize="small" />,
+      onClick: () => { void handleToggleRecording(); },
+    }] : []),
+    ...(pipSupported ? [{
+      key: 'pip',
+      label: pipActive ? 'Close picture-in-picture' : 'Picture-in-picture',
+      icon: <PipIcon fontSize="small" />,
+      onClick: handleTogglePip,
+    }] : []),
+    ...(isHost ? [{
+      key: 'host-tools',
+      label: 'Host tools',
+      icon: <HostControlsIcon fontSize="small" />,
+      onClick: () => setHostControlsOpen(true),
+    }] : []),
+    { key: 'settings', label: 'Settings', icon: <SettingsIcon fontSize="small" />, onClick: () => setSettingsOpen(true) },
+    ...(!isMobile ? [{
+      key: 'search',
+      label: 'Search all actions',
+      secondary: 'Ctrl + K',
+      icon: <SearchIcon fontSize="small" />,
+      onClick: () => setPaletteOpen(true),
+    }] : []),
+  ];
+
+  // Ctrl/Cmd+K: every action, findable by typing (with everyday synonyms).
+  const paletteCommands: PaletteCommand[] = [
+    { id: 'mic', label: localAudioOn ? 'Turn off microphone' : 'Turn on microphone', keywords: ['mute', 'unmute', 'mic', 'audio'], shortcut: 'Ctrl+D', icon: <MicNoneIcon fontSize="small" />, run: () => { if (hasMic) handleToggleAudio(); } },
+    { id: 'cam', label: localVideoOn ? 'Turn off camera' : 'Turn on camera', keywords: ['video', 'webcam'], shortcut: 'Ctrl+E', icon: <VideocamOutlinedIcon fontSize="small" />, run: handleToggleVideo },
+    { id: 'present', label: isScreenSharing ? 'Stop presenting' : 'Present your screen', keywords: ['share', 'screen', 'present'], icon: <PresentToAllIcon fontSize="small" />, run: handleToggleShare },
+    { id: 'hand', label: handRaised ? 'Lower hand' : 'Raise hand', keywords: ['question'], shortcut: 'Ctrl+Alt+H', icon: <PanToolOutlinedIcon fontSize="small" />, run: handleToggleHand },
+    ...(canReact ? ['👍', '❤️', '😂', '🎉'] : []).map((emoji) => ({ id: `react-${emoji}`, label: `React ${emoji}`, keywords: ['reaction', 'emoji'], icon: <span>{emoji}</span>, run: () => sendReaction(emoji) })),
+    { id: 'chat', label: showChat ? 'Hide chat' : 'Open chat', keywords: ['message', 'dm', 'private'], shortcut: 'Ctrl+Alt+C', icon: <ChatBubbleOutlineIcon fontSize="small" />, run: handleToggleChat },
+    { id: 'people', label: showPeople ? 'Hide people' : 'Show people', keywords: ['participants', 'roster'], shortcut: 'Ctrl+Alt+P', icon: <PeopleAltIcon fontSize="small" />, run: handleTogglePeople },
+    { id: 'activities', label: 'Polls and Q&A', keywords: ['activities', 'vote', 'question', 'poll'], icon: <PollIcon fontSize="small" />, run: () => setActivePanel('activities') },
+    { id: 'transcript', label: 'Transcript and AI notes', keywords: ['captions', 'summary', 'notes', 'ai'], icon: <DescriptionOutlinedIcon fontSize="small" />, run: handleToggleTranscript },
+    { id: 'whiteboard', label: wbState.active ? (showWhiteboard ? 'Hide whiteboard' : 'Show whiteboard') : 'Start a whiteboard', keywords: ['draw', 'sketch'], icon: <WhiteboardIcon fontSize="small" />, run: () => { void handleWhiteboardItem(); } },
+    { id: 'background', label: 'Backgrounds and effects', keywords: ['blur', 'virtual background'], icon: <BlurIcon fontSize="small" />, run: () => setBackgroundOpen(true) },
+    ...(recorder.supported ? [{ id: 'record', label: recorder.recording ? 'Stop recording' : 'Record meeting', keywords: ['record', 'save'], icon: <RecordIcon fontSize="small" />, run: () => { void handleToggleRecording(); } }] : []),
+    { id: 'data-saver', label: receiveVideo ? 'Turn off incoming video' : 'Turn on incoming video', keywords: ['data saver', 'bandwidth', 'slow'], icon: <NoIncomingVideoIcon fontSize="small" />, run: () => { void setReceiveVideo(!receiveVideo); } },
+    { id: 'hide-self', label: hideSelf ? 'Show self view' : 'Hide self view', icon: <HideSelfIcon fontSize="small" />, run: toggleHideSelf },
+    ...(['auto', 'tiled', 'spotlight', 'sidebar'] as const).map((mode) => ({ id: `layout-${mode}`, label: `Layout: ${mode[0].toUpperCase()}${mode.slice(1)}`, keywords: ['layout', 'grid', 'view'], icon: <GridViewIcon fontSize="small" />, run: () => setLayoutMode(mode) })),
+    { id: 'copy-link', label: 'Copy meeting link', keywords: ['invite', 'share link'], icon: <ContentCopyIcon fontSize="small" />, run: () => { void handleCopyLink(); } },
+    ...(pipSupported ? [{ id: 'pip', label: pipActive ? 'Close mini player' : 'Open mini player', keywords: ['picture in picture', 'pip'], icon: <PipIcon fontSize="small" />, run: handleTogglePip }] : []),
+    { id: 'settings', label: 'Settings', keywords: ['preferences', 'sound effects', 'self view'], icon: <SettingsIcon fontSize="small" />, run: () => setSettingsOpen(true) },
+    { id: 'shortcuts', label: 'Keyboard shortcuts', keywords: ['help', 'keys'], shortcut: '?', icon: <KeyboardIcon fontSize="small" />, run: () => setShortcutsOpen(true) },
+    ...(isHost ? [
+      { id: 'host-controls', label: 'Host tools', keywords: ['host controls', 'disable chat', 'permissions'], icon: <HostControlsIcon fontSize="small" />, run: () => setHostControlsOpen(true) },
+      { id: 'lock', label: roomLocked ? 'Unlock meeting' : 'Lock meeting', keywords: ['knock', 'admit', 'waiting room'], icon: <LockIcon fontSize="small" />, run: toggleRoomLock },
+      { id: 'breakouts', label: 'Breakout rooms', keywords: ['groups', 'split'], icon: <BreakoutIcon fontSize="small" />, run: () => setBreakoutOpen(true) },
+      { id: 'attendance', label: 'Download attendance', keywords: ['report', 'csv'], icon: <AttendanceIcon fontSize="small" />, run: handleDownloadAttendance },
+      { id: 'mute-all', label: 'Mute everyone', keywords: ['mute all'], icon: <MicNoneIcon fontSize="small" />, run: () => handleMuteAll() },
+    ] : []),
+    { id: 'leave', label: 'Leave call', keywords: ['hang up', 'exit', 'end'], icon: <CallEndIcon fontSize="small" />, run: handleLeave },
+  ];
 
   async function handleCopyLink() {
     const link = `${window.location.origin}/lobby/${roomId}`;
@@ -628,7 +1119,7 @@ export default function RoomPage() {
           muted: true,
           name: ps?.name ?? 'Participant',
           avatar: ps?.avatar,
-          videoOn: ps ? ps.video : stream.getVideoTracks().length > 0,
+          videoOn: receiveVideo && (ps ? ps.video : stream.getVideoTracks().length > 0),
           audioOn: ps ? ps.audio : true,
         connectionState: peerConnectionStates[peerId],
           handRaised: ps?.handRaised ?? false,
@@ -645,7 +1136,9 @@ export default function RoomPage() {
         };
       }),
     ];
-    const present = all.filter((tile): tile is CameraTile => tile !== null);
+    const present = all
+      .filter((tile): tile is CameraTile => tile !== null)
+      .filter((tile) => !(hideSelf && tile.key === 'local' && remoteEntries.length > 0));
     // Raised-hand participants pin to the top of the sidebar/grid (stable sort).
     return present.sort((a, b) => (b.handRaised ? 1 : 0) - (a.handRaised ? 1 : 0));
   }
@@ -656,7 +1149,7 @@ export default function RoomPage() {
   // doesn't feel like an empty room. Overlay an invite prompt above the control bar.
   function renderAloneLayout() {
     return (
-      <Box sx={{ position: 'absolute', inset: 0 }}>
+      <Box sx={STAGE_FRAME_SX}>
         {localStream ? (
           <VideoTile
             stream={localStream}
@@ -679,7 +1172,7 @@ export default function RoomPage() {
         <Box
           sx={{
             position: 'absolute',
-            bottom: { xs: 96, sm: 116 },
+            bottom: { xs: 18, sm: 28 },
             left: '50%',
             transform: 'translateX(-50%)',
             textAlign: 'center',
@@ -793,7 +1286,7 @@ export default function RoomPage() {
                   >
                     <Typography
                       variant="h5"
-                      sx={{ fontWeight: 500, color: '#fff', fontFamily: '"Outfit", sans-serif', textAlign: 'center' }}
+                      sx={{ fontWeight: 500, color: '#fff', fontFamily: '"Bricolage Grotesque", system-ui, sans-serif', textAlign: 'center' }}
                     >
                       You are presenting
                     </Typography>
@@ -873,39 +1366,67 @@ export default function RoomPage() {
           </Box>
         </Box>
 
-        {/* Camera rail — right column on desktop, top strip on mobile */}
-        <Box
-          sx={{
-            display: 'flex',
-            gap: 1,
-            p: 1,
-            flexShrink: 0,
-            order: { xs: -1, sm: 0 },
-            width: { xs: '100%', sm: 184 },
-            height: { xs: 92, sm: 'auto' },
-            flexDirection: { xs: 'row', sm: 'column' },
-            overflowX: { xs: 'auto', sm: 'visible' },
-            overflowY: { xs: 'visible', sm: 'auto' },
-            pt: { xs: 0, sm: 7 }, // clear the top overlay on desktop (M7.7)
-            pb: { sm: 13 },       // clear the floating control bar on desktop
-          }}
-        >
-          {tiles.map(({ key, audioStream: tileAudioStream, ...t }) => (
-            <Box
-              key={key}
-              sx={{
-                flexShrink: 0,
-                width: { xs: 140, sm: '100%' },
-                height: { xs: '100%', sm: 'auto' },
-                aspectRatio: { sm: '16/9' },
-                borderRadius: '16px',
-                overflow: 'hidden',
-              }}
-            >
-              <VideoTile {...t} audioStream={tileAudioStream} />
-            </Box>
-          ))}
+        {renderCameraRail(tiles)}
+      </Box>
+    );
+  }
+
+  function renderCameraRail(tiles: CameraTile[]) {
+    return (
+      <Box
+        sx={{
+          display: 'flex',
+          gap: 1,
+          p: 1,
+          flexShrink: 0,
+          order: { xs: -1, sm: 0 },
+          width: { xs: '100%', sm: 184 },
+          height: { xs: 92, sm: 'auto' },
+          flexDirection: { xs: 'row', sm: 'column' },
+          overflowX: { xs: 'auto', sm: 'visible' },
+          overflowY: { xs: 'visible', sm: 'auto' },
+          pt: { xs: 0, sm: 7 }, // clear the top overlay on desktop (M7.7)
+          pb: { sm: 13 },       // clear the floating control bar on desktop
+        }}
+      >
+        {tiles.map(({ key, audioStream: tileAudioStream, ...t }) => (
+          <Box
+            key={key}
+            sx={{
+              flexShrink: 0,
+              width: { xs: 140, sm: '100%' },
+              height: { xs: '100%', sm: 'auto' },
+              aspectRatio: { sm: '16/9' },
+              borderRadius: '16px',
+              overflow: 'hidden',
+            }}
+          >
+            <VideoTile {...t} audioStream={tileAudioStream} />
+          </Box>
+        ))}
+      </Box>
+    );
+  }
+
+  function renderWhiteboardLayout() {
+    const tiles = cameraTiles();
+    const canManage = isHost || wbState.openedBy?.id === user?.id;
+    return (
+      <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: { xs: 'column', sm: 'row' } }}>
+        <Box sx={{ flex: 1, position: 'relative', minWidth: 0, minHeight: 0 }}>
+          <WhiteboardBoard
+            strokes={wbStrokes}
+            version={wbVersion}
+            canManage={canManage}
+            openedByName={wbState.openedBy?.name}
+            onDraw={wbDraw}
+            onUndo={wbUndo}
+            onClear={wbClear}
+            onCloseForEveryone={wbClose}
+            onHide={() => setWbHidden(true)}
+          />
         </Box>
+        {renderCameraRail(tiles)}
       </Box>
     );
   }
@@ -914,14 +1435,14 @@ export default function RoomPage() {
     const [peerId, stream] = remoteEntries[0];
     const ps = peerStates[peerId];
     return (
-      <Box sx={{ position: 'absolute', inset: 0 }}>
+      <Box sx={STAGE_FRAME_SX}>
         <VideoTile
           stream={stream}
           audioStream={stream}
           muted
           name={ps?.name ?? 'Participant'}
           avatar={ps?.avatar}
-          videoOn={ps ? ps.video : stream.getVideoTracks().length > 0}
+          videoOn={receiveVideo && (ps ? ps.video : stream.getVideoTracks().length > 0)}
           audioOn={ps ? ps.audio : true}
           connectionState={peerConnectionStates[peerId]}
           handRaised={ps?.handRaised ?? false}
@@ -932,17 +1453,18 @@ export default function RoomPage() {
           peerVolume={peerVolumes[peerId] ?? 1}
           onPeerVolumeChange={(v) => handlePeerVolumeChange(peerId, ps?.name ?? 'Participant', v)}
         />
-        {localStream && (
+        {localStream && !hideSelf && (
           <Box
             sx={{
               position: 'absolute',
-              bottom: { xs: 88, sm: 104 },
-              right: { xs: 12, sm: 20 },
-              width: { xs: 116, sm: 200 },
+              bottom: { xs: 10, sm: 14 },
+              right: { xs: 10, sm: 14 },
+              width: { xs: 116, sm: 220 },
               aspectRatio: '16/9',
-              borderRadius: '16px',
+              borderRadius: '14px',
               overflow: 'hidden',
-              boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+              boxShadow: '0 14px 34px rgba(0,0,0,0.55)',
+              border: '1px solid rgba(255,255,255,0.10)',
               zIndex: 2,
             }}
           >
@@ -1039,7 +1561,7 @@ export default function RoomPage() {
               >
                 <PeopleAltIcon sx={{ fontSize: 34 }} />
               </Box>
-              <Typography variant="h6" sx={{ fontFamily: '"Outfit", sans-serif', fontWeight: 600 }}>
+              <Typography variant="h6" sx={{ fontFamily: '"Bricolage Grotesque", system-ui, sans-serif', fontWeight: 600 }}>
                 You're the only one here
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 2.5 }}>
@@ -1066,7 +1588,14 @@ export default function RoomPage() {
               }}
             >
               {tiles.map(({ key, audioStream: tileAudioStream, ...t }) => (
-                <Box key={key} sx={{ aspectRatio: '16/9', borderRadius: '16px', overflow: 'hidden' }}>
+                <Box
+                  key={key}
+                  sx={{
+                    aspectRatio: '16/9', borderRadius: '18px', overflow: 'hidden',
+                    boxShadow: '0 14px 36px rgba(0,0,0,0.45), 0 0 0 1px rgba(255,255,255,0.05)',
+                    animation: 'ameet-pop-in 0.3s cubic-bezier(0.23,1,0.32,1)',
+                  }}
+                >
                   <VideoTile {...t} audioStream={tileAudioStream} />
                 </Box>
               ))}
@@ -1129,11 +1658,12 @@ export default function RoomPage() {
   }
 
   // --- People / focus / moderation (M12) ---
-  const people: PersonItem[] = [
+  const peopleBase: PersonItem[] = [
     {
       id: selfId, name: user?.name ?? 'You', avatar: user?.avatar,
       audioOn: localAudioOn, videoOn: localVideoOn, handRaised,
       isSpeaking: activeSpeaker === selfId, isLocal: true, isHost, pinned: pinnedKey === selfId,
+      talkMs: talkTime[selfId],
     },
     ...remoteEntries.map(([sid, stream]) => {
       const ps = peerStates[sid];
@@ -1143,6 +1673,7 @@ export default function RoomPage() {
         videoOn: ps ? ps.video : stream.getVideoTracks().length > 0,
         handRaised: ps?.handRaised ?? false,
         isSpeaking: activeSpeaker === sid, isLocal: false, isHost: false, pinned: pinnedKey === sid,
+        talkMs: talkTime[sid],
       };
     }),
     // Presence-only peers: people in the room (from the socket presence roster)
@@ -1159,6 +1690,10 @@ export default function RoomPage() {
         isSpeaking: false, isLocal: false, isHost: false, pinned: pinnedKey === u.socketId,
       })),
   ];
+  const handQueue = useHandQueue(peopleBase);
+  const people: PersonItem[] = peopleBase.map((p) => (handQueue[p.id] ? { ...p, handOrder: handQueue[p.id] } : p));
+  const handleLowerHand = (p: PersonItem) => socket.emit('sfu-lower-hand', { socketId: p.id });
+  const handleLowerAllHands = () => socket.emit('sfu-lower-all-hands');
 
   const handleAskUnmute = (person: PersonItem) => socket.emit('sfu-request-unmute', { socketId: person.id });
   const handleMuteAll = () => {
@@ -1172,7 +1707,8 @@ export default function RoomPage() {
 
   // Map the derived stage descriptor (from useRoomLayout) to a rendered layout.
   let stage: React.ReactNode;
-  switch (stageLayout.kind) {
+  if (showWhiteboard) stage = renderWhiteboardLayout();
+  else switch (stageLayout.kind) {
     case 'presentation': stage = renderPresentationLayout(); break;
     case 'focus': stage = renderFocusLayout(stageLayout.focusKey, { showRail: stageLayout.showRail }); break;
     case 'alone': stage = renderAloneLayout(); break;
@@ -1188,6 +1724,8 @@ export default function RoomPage() {
         display: 'flex',
         flexDirection: 'column',
         bgcolor: 'background.default',
+        // Warm ambient light from the top-left + a faint sage counterlight.
+        backgroundImage: 'radial-gradient(1200px 700px at 10% -10%, rgba(232,98,61,0.10), transparent 60%), radial-gradient(900px 600px at 110% 110%, rgba(125,145,131,0.08), transparent 60%)',
         overflow: 'hidden',
       }}
     >
@@ -1282,12 +1820,18 @@ export default function RoomPage() {
                 pointerEvents: 'auto',
                 bgcolor: 'control.surface',
                 backdropFilter: 'blur(12px)',
+                border: '1px solid rgba(255,255,255,0.08)',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
                 borderRadius: 999,
                 pl: 1.5, pr: 0.5, py: 0.5,
                 maxWidth: '70%',
               }}
             >
               <LiveClock variant="body2" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }} />
+              <ConnectionBars quality={connection.quality} sample={connection.sample} />
+              {meetingStartedAt !== null && (
+                <MeetingTimer startedAt={meetingStartedAt} variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap', display: { xs: 'none', sm: 'block' } }} />
+              )}
               {meetingTitle && (
                 <>
                   <Box sx={{ width: '1px', height: 16, bgcolor: 'divider', flexShrink: 0 }} />
@@ -1319,6 +1863,43 @@ export default function RoomPage() {
                   }}
                 />
               )}
+              {parentRoomId && (
+                <Chip
+                  icon={<BreakoutIcon sx={{ fontSize: 14 }} />}
+                  label={isMobile ? 'Main room' : 'Breakout · Return to main room'}
+                  size="small"
+                  aria-label="Return to main room"
+                  onClick={() => goToRoom(parentRoomId)}
+                  sx={{ height: 26, cursor: 'pointer', bgcolor: 'rgba(161,66,244,0.85)', color: '#fff', fontWeight: 600, '& .MuiChip-icon': { color: '#fff' } }}
+                />
+              )}
+              {roomLocked && (
+                <Tooltip title={isHost ? 'Meeting locked — click to unlock' : 'Meeting locked by the host'}>
+                  <IconButton
+                    size="small"
+                    aria-label={isHost ? 'Meeting locked — unlock' : 'Meeting locked'}
+                    onClick={isHost ? toggleRoomLock : undefined}
+                    sx={{ color: 'warning.main' }}
+                  >
+                    <LockIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {recorders.length > 0 && (
+                <Tooltip title={`Recording: ${recorders.map((r) => r.name).join(', ')}${recorder.recording ? ' — click to stop yours' : ''}`}>
+                  <Chip
+                    icon={<RecordIcon sx={{ fontSize: 12 }} />}
+                    label={recorder.recording && recorder.startedAt ? <MeetingTimer component="span" startedAt={recorder.startedAt} variant="caption" sx={{ fontWeight: 700 }} /> : 'REC'}
+                    size="small"
+                    aria-label={recorder.recording ? 'You are recording — stop recording' : 'This meeting is being recorded'}
+                    onClick={recorder.recording ? () => { void handleToggleRecording(); } : undefined}
+                    sx={{
+                      height: 26, color: '#fff', bgcolor: 'rgba(220,38,38,0.9)', fontWeight: 700,
+                      '& .MuiChip-icon': { color: '#fff', animation: 'blink 1.6s ease-in-out infinite' },
+                    }}
+                  />
+                </Tooltip>
+              )}
               {transcriptState.active && (
                 <Chip
                   label={isMobile ? 'Live' : 'Transcript live'}
@@ -1349,6 +1930,8 @@ export default function RoomPage() {
                 pointerEvents: 'auto',
                 bgcolor: 'control.surface',
                 backdropFilter: 'blur(12px)',
+                border: '1px solid rgba(255,255,255,0.08)',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
                 borderRadius: 999,
                 px: 1, py: 0.5,
               }}
@@ -1388,7 +1971,7 @@ export default function RoomPage() {
               localVideoOn={localVideoOn} onToggleVideo={handleToggleVideo}
               isScreenSharing={isScreenSharing} onToggleShare={handleToggleShare}
               handRaised={handRaised} onToggleHand={handleToggleHand}
-              onReact={(el) => setReactionAnchor(el)}
+              onReact={openReactionPicker}
               showChat={showChat} unreadCount={unreadCount} onToggleChat={handleToggleChat}
               transcriptActive={transcriptState.active}
               transcriptAvailable={transcriptState.active || transcriptEntries.length > 0}
@@ -1397,15 +1980,20 @@ export default function RoomPage() {
               onToggleTranscript={handleToggleTranscript}
               showPeople={showPeople} peopleCount={people.length} onTogglePeople={handleTogglePeople}
               layoutMode={layoutMode} onLayoutChange={setLayoutMode}
-              soundEnabled={soundEnabled} onToggleSound={handleToggleSound}
-              pipSupported={pipSupported} pipActive={pipActive} onTogglePip={handleTogglePip}
-              onCopyLink={handleCopyLink}
               onLeave={handleLeave}
               micGain={micGain} onMicGainChange={setMicGain}
               outputVolume={outputVolume} onOutputVolumeChange={setOutputVolume}
               showPinToggle={hasScreen} pinned={controlsPinned} onTogglePin={() => setControlsPinned((v) => !v)}
+              moreItems={moreItems}
+              shareDisabledReason={shareBlocked}
+              reactDisabledReason={!canReact ? 'Reactions are turned off by the host' : undefined}
+              showActivities={showActivities}
+              activitiesBadge={collab.unseen}
+              onToggleActivities={handleToggleActivities}
             />
           </Box>
+
+          {isHost && <KnockRequests knocks={knocks} onRespond={respondToKnock} />}
 
           {/* Join/leave flashes + chat-message previews (bottom-left) */}
           <CallNotifications
@@ -1429,6 +2017,15 @@ export default function RoomPage() {
             sending={chatSendPending}
             currentUserId={user?.id}
             onClose={() => setActivePanel(null)}
+            recipients={chatRecipients}
+            recipientId={chatAudience.target.kind === 'private' ? chatAudience.target.recipient.id : null}
+            departedRecipient={chatAudience.target.kind === 'departed' ? chatAudience.target.recipient : null}
+            onRecipientChange={chatAudience.choose}
+            onReact={handleChatReact}
+            pinned={pinnedMessage}
+            canPin={isHost}
+            onPin={handleChatPin}
+            disabledReason={!isHost && !policy.allowChat ? 'The host has turned off chat' : undefined}
           />
         )}
         {showPeople && (
@@ -1443,6 +2040,25 @@ export default function RoomPage() {
             onRemove={handleHostRemove}
             onMuteAll={handleMuteAll}
             onAskUnmuteAll={handleAskUnmuteAll}
+            onLowerHand={handleLowerHand}
+            onLowerAllHands={handleLowerAllHands}
+          />
+        )}
+        {showActivities && (
+          <ActivitiesPanel
+            polls={collab.polls}
+            questions={collab.questions}
+            isHost={isHost}
+            currentUserId={user?.id}
+            createPoll={collab.createPoll}
+            vote={collab.vote}
+            closePoll={collab.closePoll}
+            ask={collab.ask}
+            upvote={collab.upvote}
+            markAnswered={collab.markAnswered}
+            pin={collab.pin}
+            deleteQuestion={collab.deleteQuestion}
+            onClose={() => setActivePanel(null)}
           />
         )}
         <TranscriptPanel
@@ -1456,13 +2072,87 @@ export default function RoomPage() {
           onStop={stopSharedTranscript}
           onDownload={handleDownloadTranscript}
           onClose={() => setActivePanel(null)}
+          summary={meetingSummary}
+          summarizing={summarizing}
+          summaryError={summaryError}
+          onSummarize={transcriptConfigured ? requestSummary : undefined}
         />
       </Box>
+
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <CommandPalette open={paletteOpen} commands={paletteCommands} onClose={() => setPaletteOpen(false)} />
+      {isHost && (
+        <HostToolsDialog
+          open={hostControlsOpen}
+          onClose={() => setHostControlsOpen(false)}
+          policy={policy}
+          onPolicyChange={changePolicy}
+          locked={roomLocked}
+          onToggleLock={toggleRoomLock}
+          breakoutsOpen={breakouts.state?.active ? breakouts.state.rooms.length : 0}
+          onOpenBreakouts={() => setBreakoutOpen(true)}
+          onDownloadAttendance={handleDownloadAttendance}
+          onMuteAll={() => handleMuteAll()}
+        />
+      )}
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        receiveVideo={receiveVideo}
+        onReceiveVideoChange={(on) => { void setReceiveVideo(on); }}
+        showSelf={!hideSelf}
+        onShowSelfChange={(on) => { if (on === hideSelf) toggleHideSelf(); }}
+        soundEnabled={soundEnabled}
+        onToggleSound={handleToggleSound}
+        soundVolume={soundVolume}
+        onSoundVolumeChange={(v, commit) => { setSoundVolumeState(setSoundVolume(v)); if (commit) previewSound('message'); }}
+        soundCategories={soundCategories}
+        onSoundCategoryChange={(cat, on) => setSoundCategories((prev) => ({ ...prev, [cat]: setCategoryEnabled(cat, on) }))}
+        onPreviewSound={previewSound}
+        onShowShortcuts={() => setShortcutsOpen(true)}
+      />
+      {isHost && breakoutOpen && (
+        <BreakoutDialog
+          open
+          onClose={() => setBreakoutOpen(false)}
+          people={users.filter((u) => u.id !== user?.id).map((u) => ({ id: u.id, name: u.name ?? 'Participant' }))}
+          state={breakouts.state}
+          currentRoomId={roomId}
+          onOpenRooms={breakouts.open}
+          onBroadcast={breakouts.broadcast}
+          onCloseAll={breakouts.close}
+          onJoinRoom={(target) => { setBreakoutOpen(false); goToRoom(target); }}
+        />
+      )}
+      <BackgroundPicker open={backgroundOpen} value={background} onChange={chooseBackground} onClose={() => setBackgroundOpen(false)} />
 
       {/* Meeting-ended snackbar */}
       <Snackbar open={meetingEndedSnack} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
         <Alert severity="info" variant="filled" sx={{ width: '100%' }}>
           The meeting has been ended by the meeting admin.
+        </Alert>
+      </Snackbar>
+
+      {/* Talking while muted — local-only detection, one-tap fix */}
+      <Snackbar
+        open={mutedHint && !localAudioOn}
+        autoHideDuration={6000}
+        onClose={() => setMutedHint(false)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+        sx={{ bottom: { xs: 90, sm: 112 } }}
+      >
+        <Alert
+          severity="info"
+          variant="filled"
+          icon={false}
+          sx={{ alignItems: 'center', bgcolor: 'rgba(36,26,20,0.96)', color: 'text.primary', border: '1px solid rgba(255,255,255,0.1)', boxShadow: '0 12px 32px rgba(0,0,0,0.5)' }}
+          action={
+            <Button size="small" variant="contained" onClick={() => { setMutedHint(false); handleToggleAudio(); }}>
+              Unmute
+            </Button>
+          }
+        >
+          <strong>You&apos;re muted.</strong> Hold Space to talk, or press Ctrl+D.
         </Alert>
       </Snackbar>
 
@@ -1549,7 +2239,7 @@ export default function RoomPage() {
       <Popover
         open={Boolean(reactionAnchor)}
         anchorEl={reactionAnchor}
-        onClose={() => setReactionAnchor(null)}
+        onClose={closeReactionPicker}
         anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
         transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         slotProps={{ paper: { sx: { mb: 1.5, p: 0.5, borderRadius: 999 } } }}
@@ -1558,7 +2248,7 @@ export default function RoomPage() {
           {REACTION_EMOJIS.map((emoji) => (
             <IconButton
               key={emoji}
-              onClick={() => { sendReaction(emoji); setReactionAnchor(null); }}
+              onClick={() => { sendReaction(emoji); closeReactionPicker(); }}
               sx={{
                 fontSize: 26, width: 48, height: 48,
                 transition: 'transform 0.12s ease',

@@ -2,9 +2,12 @@
 // full-bleed colored background). Saturated, legible against white text.
 // Shared by VideoTile and the Picture-in-Picture canvas so a person keeps the
 // same color in the main grid and the mini player.
+// Muted, warm-leaning tones that sit with the ember/graphite theme (the old
+// saturated Google palette clashed with it) while staying distinct per person
+// and legible behind white initials.
 export const PEER_COLORS = [
-  '#1a73e8', '#1e8e3e', '#d93025', '#e37400',
-  '#9334e6', '#d01884', '#129eaf', '#c5221f',
+  '#c2603f', '#5f8a73', '#5a7aa6', '#8d5f9e',
+  '#b7884a', '#3f8c8c', '#b35a73', '#7a8a4f',
 ];
 
 export function getPeerColor(name?: string | null): string {

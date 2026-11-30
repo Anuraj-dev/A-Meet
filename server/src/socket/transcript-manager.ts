@@ -20,6 +20,8 @@ interface TranscriptSession {
   startedBy: { id: string; name: string } | null;
   stoppedAt: number | null;
   nextSequence: number;
+  /** Advances on every append and correction — the cache key for AI notes. */
+  revision: number;
   entries: TranscriptEntry[];
   seenSegmentIds: Set<string>;
 }
@@ -44,6 +46,7 @@ function createSession(): TranscriptSession {
     startedBy: null,
     stoppedAt: null,
     nextSequence: 1,
+    revision: 0,
     entries: [],
     seenSegmentIds: new Set(),
   };
@@ -65,7 +68,7 @@ function publicState(session: TranscriptSession) {
 
 export function getTranscriptSnapshot(roomId: string) {
   const session = getOrCreate(roomId);
-  return { ...publicState(session), entries: [...session.entries] };
+  return { ...publicState(session), revision: session.revision, entries: [...session.entries] };
 }
 
 export function startTranscript(roomId: string, user: AuthUser, now = Date.now()) {
@@ -110,6 +113,7 @@ export function appendTranscriptSegment(roomId: string, user: AuthUser, payload:
     provisional: !!payload.provisional,
   };
   session.nextSequence += 1;
+  session.revision += 1;
   session.entries.push(entry);
   session.seenSegmentIds.add(clientSegmentId);
 
@@ -135,6 +139,7 @@ export function reviseTranscriptSegment(roomId: string, entryId: string, text: u
     revisedAt: now,
   };
   session.entries[index] = revised;
+  session.revision += 1;
   return revised;
 }
 

@@ -21,7 +21,7 @@ vi.mock('../src/sfu/sfu-rooms.js', () => ({
   closeRoomIfEmpty: vi.fn(),
 }));
 vi.mock('../src/models/Room.js', () => ({
-  Room: { findOne: vi.fn(), updateOne: vi.fn() },
+  Room: { findOne: vi.fn(), updateOne: vi.fn(), updateMany: vi.fn() },
 }));
 vi.mock('../src/config/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
@@ -31,6 +31,9 @@ import { registerSfuHandlers } from '../src/socket/sfu-handlers.js';
 import { getOrCreateRoom, getRoom, getPeer } from '../src/sfu/sfu-rooms.js';
 import { addUser, removeUser } from '../src/socket/room-manager.js';
 import { Room } from '../src/models/Room.js';
+import { roomQuery } from './helpers/room-query.js';
+import { forgetEnded, isMeetingEnded } from '../src/rooms/ended-meetings.js';
+import { clearBreakouts, getBreakouts, openBreakouts } from '../src/rooms/breakout-manager.js';
 
 // A well-formed Google Meet-style room code (xxx-xxxx-xxx); the SFU entry point
 // validates this format and DB existence before seeding the socket→room map.
@@ -70,8 +73,8 @@ async function joinRoom(handlers) {
 }
 
 // Make the caller the host (or not) for the DB-backed authorization check.
-function asHost() { Room.findOne.mockResolvedValue({ admin: HOST_ID }); }
-function asNonHost() { Room.findOne.mockResolvedValue({ admin: 'someone-else' }); }
+function asHost() { Room.findOne.mockImplementation(() => roomQuery({ admin: HOST_ID })); }
+function asNonHost() { Room.findOne.mockImplementation(() => roomQuery({ admin: 'someone-else' })); }
 
 // A live primary-mic producer for a target peer, with spied pause/resume/close.
 function makeMicPeer() {
@@ -94,7 +97,7 @@ beforeEach(() => {
   getOrCreateRoom.mockResolvedValue({ router: { rtpCapabilities: {} }, audioLevelObserver: {} });
   // The entry handler validates the room's DB existence before seeding the map;
   // asHost()/asNonHost() override this per test for the moderation authz check.
-  Room.findOne.mockResolvedValue({ active: true, admin: HOST_ID });
+  Room.findOne.mockImplementation(() => roomQuery({ active: true, admin: HOST_ID }));
 });
 
 describe('SFU host-moderation authorization', () => {
@@ -387,6 +390,53 @@ describe('SFU host-moderation authorization', () => {
       expect(Room.updateOne).toHaveBeenCalledWith({ roomId: ROOM }, { $set: { active: false } });
     });
 
+    afterEach(() => { forgetEnded(ROOM); forgetEnded(CHILD); clearBreakouts(ROOM); });
+    const CHILD = 'chi-ldro-oma';
+
+    it('host: the end is visible to admission at once, before the database write lands', async () => {
+      const { handlers } = setup({ userId: HOST_ID });
+      await joinRoom(handlers);
+      asHost();
+      let endedWhenWritten;
+      Room.updateOne.mockImplementation(async () => { endedWhenWritten = isMeetingEnded(ROOM); return {}; });
+
+      await handlers['sfu-end-meeting']();
+
+      expect(endedWhenWritten).toBe(true);
+    });
+
+    it('host: ending the main meeting also ends its open breakout rooms', async () => {
+      const { handlers, ioEmits } = setup({ userId: HOST_ID });
+      await joinRoom(handlers);
+      asHost();
+      Room.updateOne.mockResolvedValue({});
+      Room.updateMany.mockResolvedValue({});
+      openBreakouts(ROOM, [{ roomId: CHILD, name: 'Room 1' }], {});
+
+      await handlers['sfu-end-meeting']();
+
+      expect(emittedTo(ioEmits, CHILD, 'sfu-meeting-ended')).toBe(true);
+      expect(isMeetingEnded(CHILD)).toBe(true);
+      expect(Room.updateMany).toHaveBeenCalledWith({ roomId: { $in: [CHILD] } }, { $set: { active: false } });
+      expect(getBreakouts(ROOM)).toBeNull();
+    });
+
+    it('host: if the breakouts cannot be ended, they stay listed so the end can be retried', async () => {
+      const { handlers } = setup({ userId: HOST_ID });
+      await joinRoom(handlers);
+      asHost();
+      Room.updateOne.mockResolvedValue({});
+      Room.updateMany.mockRejectedValueOnce(new Error('db down')).mockResolvedValueOnce({});
+      openBreakouts(ROOM, [{ roomId: CHILD, name: 'Room 1' }], {});
+
+      await handlers['sfu-end-meeting']();
+      expect(getBreakouts(ROOM)).not.toBeNull();
+      expect(isMeetingEnded(CHILD)).toBe(true);
+
+      await handlers['sfu-end-meeting']();
+      expect(getBreakouts(ROOM)).toBeNull();
+    });
+
     it('non-host: neither ends the meeting nor mutates the room', async () => {
       const { handlers, ioEmits } = setup({ userId: 'rando' });
       await joinRoom(handlers);
@@ -397,5 +447,120 @@ describe('SFU host-moderation authorization', () => {
       expect(emittedTo(ioEmits, ROOM, 'sfu-meeting-ended')).toBe(false);
       expect(Room.updateOne).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('host lowers raised hands', () => {
+  const handPeer = (raised = true) => ({ producers: new Map(), handRaised: raised });
+
+  it('host lowers one hand: target is told, room sees the update', async () => {
+    const { handlers, ioEmits } = setup({ userId: HOST_ID });
+    await joinRoom(handlers);
+    asHost();
+    const peer = handPeer();
+    getPeer.mockImplementation((_room, sid) => (sid === TARGET ? peer : null));
+
+    await handlers['sfu-lower-hand']({ socketId: TARGET });
+
+    expect(peer.handRaised).toBe(false);
+    expect(emittedTo(ioEmits, TARGET, 'sfu-hand-lowered')).toBe(true);
+    expect(ioEmits).toContainEqual({ target: ROOM, event: 'sfu-hand-raise-update', payload: { socketId: TARGET, raised: false } });
+  });
+
+  it('host lowers all hands at once', async () => {
+    const { handlers, ioEmits } = setup({ userId: HOST_ID });
+    await joinRoom(handlers);
+    asHost();
+    const a = handPeer(); const b = handPeer(false);
+    getRoom.mockReturnValue({ peers: new Map([['sa', a], ['sb', b]]) });
+
+    await handlers['sfu-lower-all-hands']();
+
+    expect(a.handRaised).toBe(false);
+    expect(emittedTo(ioEmits, 'sa', 'sfu-hand-lowered')).toBe(true);
+    expect(emittedTo(ioEmits, 'sb', 'sfu-hand-lowered')).toBe(false);
+  });
+
+  it('non-host cannot lower hands', async () => {
+    const { handlers, ioEmits } = setup({ userId: 'rando' });
+    await joinRoom(handlers);
+    asNonHost();
+    const peer = handPeer();
+    getPeer.mockImplementation(() => peer);
+    getRoom.mockReturnValue({ peers: new Map([['sa', peer]]) });
+
+    await handlers['sfu-lower-hand']({ socketId: TARGET });
+    await handlers['sfu-lower-all-hands']();
+
+    expect(peer.handRaised).toBe(true);
+    expect(ioEmits.some((e) => e.event === 'sfu-hand-lowered')).toBe(false);
+  });
+});
+
+describe('locked meetings at the SFU entry point', () => {
+  it('refuses media to a user who was not admitted', async () => {
+    const { setLocked, clearAccess } = await import('../src/rooms/room-access.js');
+    setLocked(ROOM, true, []);
+    try {
+      const { handlers } = setup({ userId: 'outsider' });
+      const callback = vi.fn();
+      await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, callback);
+      expect(callback).toHaveBeenCalledWith({ error: 'This meeting is locked' });
+
+      const admin = setup({ userId: HOST_ID, socketId: 'host-sock' });
+      const ok = vi.fn();
+      await admin.handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, ok);
+      expect(ok).toHaveBeenCalledWith({ rtpCapabilities: {} });
+    } finally {
+      clearAccess(ROOM);
+    }
+  });
+});
+
+describe('host controls at the SFU', () => {
+  it('refuses a participant\'s screen share when presenting is off, but not the admin\'s', async () => {
+    const { updatePolicy, clearPolicy } = await import('../src/rooms/room-policy.js');
+    updatePolicy(ROOM, { allowScreenShare: false });
+    try {
+      const transport = { produce: vi.fn(async ({ kind, appData }) => ({ id: 'p1', kind, appData, paused: false, on: vi.fn() })) };
+      const guestPeer = { producers: new Map(), transports: new Map([['t1', transport]]) };
+      const { handlers } = setup({ userId: 'guest-user' });
+      await joinRoom(handlers);
+      getPeer.mockReturnValue(guestPeer);
+      getRoom.mockReturnValue({});
+      asNonHost();
+      const cb = vi.fn();
+      await handlers['sfu-produce']({ transportId: 't1', kind: 'video', rtpParameters: {}, appData: { source: 'screen', mediaTag: 'screen' } }, cb);
+      expect(cb).toHaveBeenCalledWith({ error: 'Presenting is turned off by the host' });
+      expect(transport.produce).not.toHaveBeenCalled();
+
+      // Cameras are unaffected.
+      const camCb = vi.fn();
+      await handlers['sfu-produce']({ transportId: 't1', kind: 'video', rtpParameters: {}, appData: { source: 'camera', mediaTag: 'video' } }, camCb);
+      expect(camCb).toHaveBeenCalledWith({ id: 'p1' });
+
+      const admin = setup({ userId: HOST_ID, socketId: 'admin-sock' });
+      await joinRoom(admin.handlers);
+      asHost();
+      const adminCb = vi.fn();
+      await admin.handlers['sfu-produce']({ transportId: 't1', kind: 'video', rtpParameters: {}, appData: { source: 'screen', mediaTag: 'screen' } }, adminCb);
+      expect(adminCb).toHaveBeenCalledWith({ id: 'p1' });
+    } finally {
+      clearPolicy(ROOM);
+    }
+  });
+
+  it('drops a participant\'s reaction when reactions are off', async () => {
+    const { updatePolicy, clearPolicy } = await import('../src/rooms/room-policy.js');
+    updatePolicy(ROOM, { allowReactions: false });
+    try {
+      const { handlers, ioEmits } = setup({ userId: 'guest-user' });
+      await joinRoom(handlers);
+      asNonHost();
+      await handlers['sfu-reaction']({ emoji: '👍' });
+      expect(ioEmits.some((e) => e.event === 'sfu-reaction')).toBe(false);
+    } finally {
+      clearPolicy(ROOM);
+    }
   });
 });

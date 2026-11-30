@@ -9,6 +9,8 @@ interface ReactionsOptions {
   socket: AppSocket;
   userRef: RefObject<ReactionUser | null>;
   peerStatesRef: RefObject<Record<string, ReactionUser>>;
+  /** Host policy: false while the host has reactions turned off. */
+  allowed?: boolean;
 }
 
 // Owns the meeting reaction feature, extracted from RoomPage so it can be tested
@@ -26,7 +28,20 @@ interface ReactionsOptions {
 // @param {import('socket.io-client').Socket} opts.socket
 // @param {{ current: { name?: string, avatar?: string } }} opts.userRef
 // @param {{ current: Record<string, { name?: string, avatar?: string }> }} opts.peerStatesRef
-export function useReactions({ socket, userRef, peerStatesRef }: ReactionsOptions) {
+export function useReactions({ socket, userRef, peerStatesRef, allowed = true }: ReactionsOptions) {
+  // The emoji picker's anchor. Closed whenever the host turns reactions off
+  // (adjusting state during render, so it never flashes open).
+  const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
+  const [wasAllowed, setWasAllowed] = useState(allowed);
+  if (wasAllowed !== allowed) {
+    setWasAllowed(allowed);
+    if (!allowed) setPickerAnchor(null);
+  }
+  const openPicker = useCallback((anchor: HTMLElement | null) => {
+    if (allowed) setPickerAnchor(anchor);
+  }, [allowed]);
+  const closePicker = useCallback(() => setPickerAnchor(null), []);
+
   const [activeReactions, setActiveReactions] = useState<Record<string, string>>({});
   const [floatingReactions, setFloatingReactions] = useState<FloatingReaction[]>([]);
   const reactionTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -73,8 +88,9 @@ export function useReactions({ socket, userRef, peerStatesRef }: ReactionsOption
   // Emit a reaction; the server echoes it back via io.in, so the local user's
   // own reaction renders and plays the sound through the same `sfu-reaction` path.
   const sendReaction = useCallback((emoji: string) => {
+    if (!allowed) return;
     socket.emit('sfu-reaction', { emoji });
-  }, [socket]);
+  }, [socket, allowed]);
 
-  return { activeReactions, floatingReactions, sendReaction };
+  return { activeReactions, floatingReactions, sendReaction, pickerAnchor, openPicker, closePicker };
 }

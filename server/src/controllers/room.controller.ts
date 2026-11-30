@@ -3,6 +3,8 @@ import type { Request, Response, NextFunction } from 'express';
 import { Room } from '../models/Room.js';
 import { User } from '../models/User.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
+import { markMeetingEnded } from '../rooms/ended-meetings.js';
+import { getRoomUsers } from '../socket/room-manager.js';
 
 // Generates a Google Meet-style code: xxx-xxxx-xxx (lowercase letters only).
 const segment = customAlphabet('abcdefghijklmnopqrstuvwxyz', 1);
@@ -125,6 +127,7 @@ export async function cancelScheduledRoom(req: Request, res: Response, next: Nex
     const room = await loadOwnedMeeting(req, res);
     if (!room) return undefined;
     room.active = false;
+    markMeetingEnded(room.roomId as string);
     await room.save();
     return res.status(204).end();
   } catch (err) {
@@ -176,6 +179,10 @@ export async function getRoom(req: Request, res: Response, next: NextFunction) {
       description: room.description,
       scheduledFor: room.scheduledFor,
       createdAt: room.createdAt,
+      parentRoomId: room.parentRoomId ?? null,
+      // Lobby "who's here": display info only (no ids/emails), capped.
+      presentCount: getRoomUsers(roomId).length,
+      present: getRoomUsers(roomId).slice(0, 4).map((u) => ({ name: u.name, avatar: u.avatar ?? '' })),
     });
   } catch (err) {
     next(err);

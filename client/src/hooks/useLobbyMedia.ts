@@ -1,5 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+// Your last camera/mic choice, reused next time (falls back if it's gone).
+const DEVICES_KEY = 'ameet:devices';
+interface SavedDevices { videoId?: string; audioId?: string }
+function loadDevices(): SavedDevices {
+  try { return JSON.parse(localStorage.getItem(DEVICES_KEY) ?? '{}') as SavedDevices; } catch { return {}; }
+}
+function saveDevice(patch: SavedDevices) {
+  try { localStorage.setItem(DEVICES_KEY, JSON.stringify({ ...loadDevices(), ...patch })); } catch { /* private mode */ }
+}
+
+/** Prefer the saved device; if it was unplugged, use the default. */
+async function acquire(kind: 'audio' | 'video', savedId?: string): Promise<MediaStream> {
+  if (savedId) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({ [kind]: { deviceId: { exact: savedId } } });
+    } catch (err: unknown) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError') throw err;
+    }
+  }
+  return navigator.mediaDevices.getUserMedia({ [kind]: true });
+}
+
 export function useLobbyMedia() {
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
@@ -54,16 +77,17 @@ export function useLobbyMedia() {
     async function init() {
       const stream = new MediaStream();
       let deniedCount = 0;
+      const saved = loadDevices();
 
       try {
-        const a = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const a = await acquire('audio', saved.audioId);
         a.getAudioTracks().forEach((t) => stream.addTrack(t));
       } catch (err: unknown) {
         const name = err instanceof Error ? err.name : '';
         if (name === 'NotAllowedError' || name === 'NotFoundError') deniedCount++;
       }
       try {
-        const v = await navigator.mediaDevices.getUserMedia({ video: true });
+        const v = await acquire('video', saved.videoId);
         v.getVideoTracks().forEach((t) => stream.addTrack(t));
       } catch (err: unknown) {
         const name = err instanceof Error ? err.name : '';
@@ -90,6 +114,7 @@ export function useLobbyMedia() {
 
   const setVideoDevice = useCallback(async (deviceId: string) => {
     setSelectedVideoId(deviceId);
+    saveDevice({ videoId: deviceId });
     // Stop old video tracks.
     streamRef.current?.getVideoTracks().forEach((t) => { t.stop(); streamRef.current!.removeTrack(t); });
     try {
@@ -107,6 +132,7 @@ export function useLobbyMedia() {
 
   const setAudioDevice = useCallback(async (deviceId: string) => {
     setSelectedAudioId(deviceId);
+    saveDevice({ audioId: deviceId });
     streamRef.current?.getAudioTracks().forEach((t) => { t.stop(); streamRef.current!.removeTrack(t); });
     try {
       const a = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: deviceId } } });

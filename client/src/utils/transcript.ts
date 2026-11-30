@@ -1,3 +1,4 @@
+import type { MeetingSummaryDto } from '@a-meet/contracts';
 type MergeableTranscriptEntry = {
   id?: string;
   sequence: number;
@@ -19,6 +20,7 @@ type FormatTranscriptOptions = {
   entries: FormattableTranscriptEntry[];
   roomId: string;
   meetingTitle?: string | null;
+  summary?: MeetingSummaryDto | null;
 };
 
 export function mergeTranscriptEntries<TEntry extends MergeableTranscriptEntry>(
@@ -36,7 +38,7 @@ function timeLabel(timestamp: number): string {
   return `${new Date(timestamp).toISOString().slice(11, 19)} UTC`;
 }
 
-export function formatTranscript({ entries, roomId, meetingTitle }: FormatTranscriptOptions): string {
+export function formatTranscript({ entries, roomId, meetingTitle, summary }: FormatTranscriptOptions): string {
   const heading = meetingTitle || `Meeting ${roomId}`;
   const lines = [
     'A Meet transcript',
@@ -45,6 +47,7 @@ export function formatTranscript({ entries, roomId, meetingTitle }: FormatTransc
     'Language: English (United States)',
     '',
   ];
+  if (summary) lines.push(summaryToMarkdown(summary).trimEnd(), '', '# Transcript', '');
   for (const entry of entries) {
     lines.push(`[${timeLabel(entry.ts)}] ${entry.speaker?.name || 'Participant'}: ${entry.text}`);
   }
@@ -61,3 +64,12 @@ export function downloadTranscript(options: FormatTranscriptOptions): void {
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
+
+export function summaryToMarkdown(s: MeetingSummaryDto): string {
+  const section = (title: string, items: string[]) => (items.length ? `\n## ${title}\n${items.map((i) => `- ${i}`).join('\n')}\n` : '');
+  return `# Meeting notes\n\n${s.summary}\n`
+    + section('Key points', s.keyPoints)
+    + section('Decisions', s.decisions)
+    + section('Action items', s.actionItems.map((a) => (a.owner ? `**${a.owner}** — ${a.task}` : a.task)));
+}
+

@@ -1,6 +1,17 @@
-import { addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom } from './room-manager.js';
+import { addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom, getRoomStartedAt, getRoomSockets } from './room-manager.js';
 import { registerWebrtcHandlers } from './webrtc.js';
-import { registerSfuHandlers } from './sfu-handlers.js';
+import { registerSfuHandlers, releaseSfuPeer } from './sfu-handlers.js';
+import { emitSummarySnapshot, registerSummaryHandlers } from './summary-handlers.js';
+import { emitAccessSnapshot, handleAccessDisconnect, registerAccessHandlers } from './access-handlers.js';
+import { parseRoomCode, prepareAdmission } from '../rooms/meeting-admission.js';
+import { emitBreakoutSnapshot, refreshBreakoutOverview, registerBreakoutHandlers } from './breakout-handlers.js';
+import { recordJoin, recordLeave } from '../rooms/attendance.js';
+import { getPinned, pinMessage, recordMessage, toggleReaction } from './chat-extras.js';
+import { getPolicy } from '../rooms/room-policy.js';
+import {
+  applyHeldRecording, cancelCollabExpiry, emitCollabSnapshot, forgetHeldRecording, handleCollabSocketLeft,
+  registerCollabHandlers, scheduleCollabExpiry,
+} from './collab-handlers.js';
 import { Room } from '../models/Room.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
 import {
@@ -55,10 +66,43 @@ export function registerHandlers(io: Server) {
     // Mesh relay (M2/M3) stays registered for reference but is dormant — the
     // client now drives the SFU path (M4) instead.
     registerWebrtcHandlers(io, socket);
-    registerSfuHandlers(io, socket);
+    registerSfuHandlers(io, socket, { leaveMeeting: () => leaveMeeting() });
+    registerCollabHandlers(io, socket);
+    registerSummaryHandlers(io, socket);
+    registerAccessHandlers(io, socket);
+    registerBreakoutHandlers(io, socket);
 
-    socket.on('join-room', socketRateLimiter.guard(socket, 'signaling', 'join-room', (roomId) => {
-      if (!roomId || typeof roomId !== 'string') return;
+    socket.on('join-room', socketRateLimiter.guard(socket, 'signaling', 'join-room', async (rawRoomId: unknown) => {
+      // Only a real meeting code ever becomes a Socket.IO room name: socket ids
+      // are private room names too, and joining one would leak that socket's
+      // DMs and targeted events.
+      const roomId = parseRoomCode(rawRoomId);
+      if (!roomId) return;
+      // The meeting must exist and be active (an ended meeting's transcript,
+      // notes and pins stay retained for a while), and a locked meeting or a
+      // breakout admits only through the shared admission check.
+      let verdict;
+      try {
+        verdict = (await prepareAdmission(roomId, socket.user.id)).check();
+      } catch (err) {
+        logger.warn({ event: 'room.joinLookupFailed', roomId, err: err instanceof Error ? err.message : String(err) }, 'room lookup failed on join');
+        socket.emit('join-denied', { reason: 'unavailable' });
+        return;
+      }
+      if (socket.disconnected) return;
+      if (!verdict.ok) {
+        socket.emit('join-denied', { reason: verdict.reason });
+        return;
+      }
+      joinRoom(roomId);
+    }));
+
+    function joinRoom(roomId: string) {
+      // One meeting per socket: joining another (a breakout, the main room on
+      // return, a new code) fully leaves the current one first. Decided here,
+      // after admission's await, against where the socket is right now.
+      const current = getUserRoom(socket.id);
+      if (current && current !== roomId) leaveMeeting();
 
       // Cancel any pending leave for this user — a reconnect within the grace
       // window means they never really left, so neither leave nor join is sent.
@@ -72,7 +116,9 @@ export function registerHandlers(io: Server) {
       const alreadyPresent = isUserInRoom(roomId, socket.user.id);
       socket.join(roomId);
       addUser(roomId, socket.id, socket.user);
+      recordJoin(roomId, socket.user);
       cancelTranscriptExpiry(roomId);
+      cancelCollabExpiry(roomId);
 
       logger.info({ event: 'room.joined', roomId, socketId: socket.id, userId: socket.user?.id }, 'user joined room');
 
@@ -81,6 +127,15 @@ export function registerHandlers(io: Server) {
         ...getTranscriptSnapshot(roomId),
         configured: transcriptionConfigured(),
       });
+      emitCollabSnapshot(socket, roomId);
+      applyHeldRecording(io, socket, roomId);
+      emitSummarySnapshot(socket, roomId);
+      const pinnedMessage = getPinned(roomId);
+      if (pinnedMessage) socket.emit('chat-pinned', pinnedMessage);
+      void emitAccessSnapshot(socket, roomId);
+      void emitBreakoutSnapshot(socket, roomId);
+      refreshBreakoutOverview(io, roomId);
+      socket.emit('meeting-clock', { startedAt: getRoomStartedAt(roomId) ?? Date.now() });
       if (!alreadyPresent && !rejoinedInGrace) {
         // Tag the join with the socketId so peers can target this socket for host
         // moderation even with the SFU media path off (matches getRoomUsers).
@@ -93,12 +148,12 @@ export function registerHandlers(io: Server) {
         // same-room guard would reject it).
         socket.to(roomId).emit('room-users', getRoomUsers(roomId));
       }
-    }));
+    }
 
-    socket.on('leave-room', () => {
-      // Intentional leave: the "Leave call" button emits this just before
-      // disconnecting, so we drop the socket and tell peers right away — no grace
-      // window. The `disconnect` that follows no-ops (already removed).
+    // Intentional leave, now: drop the socket and tell peers right away — no
+    // grace window. Also used when the socket moves to another meeting.
+    function leaveMeeting() {
+      releaseSfuPeer(socket);
       const result = removeUser(socket.id);
       if (!result) return;
       const { roomId, user } = result;
@@ -106,13 +161,20 @@ export function registerHandlers(io: Server) {
       clearTimeout(pendingLeaves.get(key));
       pendingLeaves.delete(key);
       socket.leave(roomId);
+      handleCollabSocketLeft(io, roomId, socket.id);
+      refreshBreakoutOverview(io, roomId);
       logger.info({ event: 'room.left', roomId, socketId: socket.id, userId: user?.id }, 'user left room');
       if (!isUserInRoom(roomId, user.id)) {
         socket.to(roomId).emit('user-left', user);
+        recordLeave(roomId, user.id);
       }
       void stopContributor(socket.id);
-      if (getRoomUsers(roomId).length === 0) scheduleTranscriptExpiry(roomId);
-    });
+      if (getRoomUsers(roomId).length === 0) { scheduleTranscriptExpiry(roomId); scheduleCollabExpiry(roomId); }
+    }
+
+    // The "Leave call" button emits this just before disconnecting; the
+    // `disconnect` that follows no-ops (already removed).
+    socket.on('leave-room', () => leaveMeeting());
 
     socket.on('chat-message', socketRateLimiter.guard(socket, 'chat', 'chat-message', (...args: unknown[]) => {
       const payload = args[0];
@@ -138,15 +200,18 @@ export function registerHandlers(io: Server) {
         });
       }
 
-      const messageId = randomUUID();
-      io.to(roomId).emit('chat-message', {
-        id: messageId,
-        kind: 'text',
-        sender: socket.user,
-        text,
-        sentAt: Date.now(),
-      });
-      return callback?.({ ok: true, messageId });
+      // Host controls: chat may be turned off for everyone but the admin.
+      if (!getPolicy(roomId).allowChat) {
+        void Room.findOne({ roomId }).select('host admin').lean()
+          .then((room) => isRoomAdmin(room, socket.user.id))
+          .catch(() => false)
+          .then((admin) => {
+            if (admin) deliverChat(roomId, payload, text, callback);
+            else callback?.({ ok: false, code: 'CHAT_DISABLED', message: 'The host has turned off chat.' });
+          });
+        return undefined;
+      }
+      return deliverChat(roomId, payload, text, callback);
     }, {
       cost: (payload: unknown) => chatMessageTokenCost(payload),
       rateLimitAck: (retryAfterMs) => ({
@@ -155,6 +220,67 @@ export function registerHandlers(io: Server) {
         message: 'Rate limit exceeded — slow down and try again.',
         retryAfterMs,
       }),
+    }));
+
+    function deliverChat(roomId: string, payload: unknown, text: string, callback?: (response: unknown) => void) {
+      const messageId = randomUUID();
+      const to = (payload as { to?: unknown }).to;
+      if (typeof to === 'string' && to) {
+        // Private message: only the sender's and the recipient's sockets (all tabs).
+        const sockets = getRoomSockets(roomId);
+        const recipient = sockets.find(([, u]) => u.id === to)?.[1];
+        if (!recipient || recipient.id === socket.user.id) {
+          return callback?.({ ok: false, code: 'RECIPIENT_NOT_FOUND', message: 'That person is no longer in the meeting.' });
+        }
+        const message = {
+          id: messageId, kind: 'text' as const, sender: socket.user, text, sentAt: Date.now(),
+          to: { id: recipient.id, name: recipient.name },
+        };
+        recordMessage(roomId, message, [socket.user.id, recipient.id]);
+        for (const [sid, u] of sockets) {
+          if (u.id === socket.user.id || u.id === recipient.id) io.to(sid).emit('chat-message', message);
+        }
+        return callback?.({ ok: true, messageId });
+      }
+      const message = {
+        id: messageId,
+        kind: 'text' as const,
+        sender: socket.user,
+        text,
+        sentAt: Date.now(),
+      };
+      recordMessage(roomId, message, null);
+      io.to(roomId).emit('chat-message', message);
+      return callback?.({ ok: true, messageId });
+    }
+
+    socket.on('chat-react', socketRateLimiter.guard(socket, 'chat', 'chat-react', (payload: unknown) => {
+      const roomId = getUserRoom(socket.id);
+      if (!roomId || !payload || typeof payload !== 'object') return;
+      const { messageId, emoji } = payload as { messageId?: unknown; emoji?: unknown };
+      const result = toggleReaction(roomId, socket.user, messageId, emoji);
+      if ('error' in result) return;
+      const event = { messageId: messageId as string, reactions: result.reactions };
+      if (!result.audience) { io.to(roomId).emit('chat-reactions', event); return; }
+      for (const [sid, u] of getRoomSockets(roomId)) {
+        if (result.audience.includes(u.id)) io.to(sid).emit('chat-reactions', event);
+      }
+    }));
+
+    socket.on('chat-pin', socketRateLimiter.guard(socket, 'chat', 'chat-pin', async (...args: unknown[]) => {
+      const maybeAck = args.at(-1);
+      const ack = typeof maybeAck === 'function' ? maybeAck as (r: unknown) => void : () => {};
+      const roomId = getUserRoom(socket.id);
+      if (!roomId) return ack({ error: 'Join the meeting first' });
+      try {
+        const room = await Room.findOne({ roomId }).select('host admin').lean();
+        if (!isRoomAdmin(room, socket.user.id)) return ack({ error: 'Only the meeting admin can pin messages' });
+      } catch { return ack({ error: 'Could not pin right now' }); }
+      const { messageId } = (args[0] ?? {}) as { messageId?: unknown };
+      const result = pinMessage(roomId, messageId ?? null);
+      if ('error' in result) return ack(result);
+      io.to(roomId).emit('chat-pinned', result.pinned);
+      return ack({ ok: true });
     }));
 
     // Shared transcription is host-controlled and server-authoritative. Clients
@@ -219,10 +345,14 @@ export function registerHandlers(io: Server) {
 
     socket.on('disconnect', () => {
       void stopContributor(socket.id);
+      handleAccessDisconnect(io, socket.id);
+      forgetHeldRecording(socket.id);
       logger.debug({ event: 'socket.disconnected', socketId: socket.id, userId: socket.user?.id }, 'socket disconnected');
       const result = removeUser(socket.id);
       if (!result) return;
       const { roomId, user } = result;
+      handleCollabSocketLeft(io, roomId, socket.id);
+      refreshBreakoutOverview(io, roomId);
       // Another socket for the same user (a second tab) is still here — nothing left.
       if (isUserInRoom(roomId, user.id)) return;
 
@@ -236,8 +366,9 @@ export function registerHandlers(io: Server) {
         pendingLeaves.delete(key);
         if (!isUserInRoom(roomId, user.id)) {
           io.to(roomId).emit('user-left', user);
+          recordLeave(roomId, user.id);
         }
-        if (getRoomUsers(roomId).length === 0) scheduleTranscriptExpiry(roomId);
+        if (getRoomUsers(roomId).length === 0) { scheduleTranscriptExpiry(roomId); scheduleCollabExpiry(roomId); }
       }, LEAVE_GRACE_MS));
     });
   });

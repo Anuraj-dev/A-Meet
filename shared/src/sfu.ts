@@ -94,6 +94,10 @@ export interface SfuRequestMap {
     payload: { consumerId: string };
     response: { resumed: true };
   };
+  'sfu-pause-consumer': {
+    payload: { consumerId: string };
+    response: { paused: true };
+  };
   'sfu-get-producers': {
     payload: Record<string, never>;
     response: SfuProducerDescriptor[];
@@ -135,5 +139,7 @@ export type ClientToServerEvents = {
   'sfu-mute-all': () => void;
   'sfu-request-unmute': (payload: { socketId: string }) => void;
   'sfu-request-unmute-all': () => void;
+  'sfu-lower-hand': (payload: { socketId: string }) => void;
+  'sfu-lower-all-hands': () => void;
 } & import('./webrtc').WebRtcClientToServerEvents
   & import('./events').RoomClientToServerEvents;

@@ -1,9 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Avatar, Box, Button, Chip, IconButton, Stack, Tooltip, Typography,
 } from '@mui/material';
+import type { MeetingSummaryDto } from '@a-meet/contracts';
+import { summaryToMarkdown } from '../utils/transcript';
 import {
+  AutoAwesome as SparkleIcon,
   Close as CloseIcon,
+  ContentCopy as CopyIcon,
   Download as DownloadIcon,
   GraphicEq as ListeningIcon,
   Notes as NotesIcon,
@@ -28,6 +32,23 @@ interface TranscriptPanelProps {
   onStop: () => void;
   onDownload: () => void;
   onClose: () => void;
+  summary?: MeetingSummaryDto | null;
+  summarizing?: boolean;
+  summaryError?: string;
+  /** Host-only; omitted when AI notes are unavailable. */
+  onSummarize?: () => void;
+}
+
+function NotesList({ title, items }: { title: string; items: ReactNode[] }) {
+  if (!items.length) return null;
+  return (
+    <Box sx={{ mt: 1.25 }}>
+      <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary', textTransform: 'uppercase', letterSpacing: 0.4 }}>{title}</Typography>
+      <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.25 }}>
+        {items.map((item, i) => <Typography key={i} component="li" variant="body2" sx={{ mb: 0.25 }}>{item}</Typography>)}
+      </Box>
+    </Box>
+  );
 }
 
 function formatTime(ts: string | number | Date): string {
@@ -45,7 +66,14 @@ export default function TranscriptPanel({
   onStop,
   onDownload,
   onClose,
+  summary = null,
+  summarizing = false,
+  summaryError = '',
+  onSummarize,
 }: TranscriptPanelProps) {
+  const [copied, setCopied] = useState(false);
+  const stale = Boolean(summary && entries.length > summary.entryCount);
+  const showNotes = Boolean(summary || (isHost && onSummarize && entries.length));
   const bottomRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (open) bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -61,21 +89,27 @@ export default function TranscriptPanel({
         position: { xs: 'absolute', sm: 'relative' },
         inset: { xs: '64px 0 0', sm: 'auto' },
         zIndex: 20,
-        width: { xs: '100%', sm: 370 },
-        minWidth: { sm: 370 },
-        height: { xs: 'calc(100% - 64px)', sm: '100%' },
+        width: { xs: '100%', sm: 372 },
+        minWidth: { sm: 372 },
+        height: { xs: 'calc(100% - 64px)', sm: 'auto' },
+        m: { xs: 0, sm: 1 },
+        ml: { sm: 0 },
         display: 'flex',
         flexDirection: 'column',
-        bgcolor: 'rgba(8,10,20,0.96)',
-        borderLeft: { sm: '1px solid rgba(255,255,255,0.10)' },
+        minHeight: 0,
+        overflow: 'hidden',
+        bgcolor: { xs: 'panel.sheet', sm: 'background.paper' },
+        borderRadius: { xs: '20px 20px 0 0', sm: 3 },
+        border: { sm: '1px solid rgba(255,255,255,0.06)' },
         backdropFilter: 'blur(22px)',
+        animation: 'ameet-fade-in 0.22s ease-out',
       }}
     >
       <Box sx={{ px: 2.25, pt: 2, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
         <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
           <Box sx={{ textAlign: 'left' }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-              <Typography sx={{ fontFamily: '"Outfit", sans-serif', fontWeight: 650, fontSize: 18 }}>
+              <Typography sx={{ fontFamily: '"Bricolage Grotesque", system-ui, sans-serif', fontWeight: 650, fontSize: 18 }}>
                 Meeting transcript
               </Typography>
               <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: active ? 'error.main' : 'text.disabled' }} />
@@ -126,6 +160,53 @@ export default function TranscriptPanel({
         <Typography variant="caption" color="error.light" sx={{ px: 2.25, pt: 1.25, textAlign: 'left' }}>
           {contributorError}
         </Typography>
+      ) : null}
+
+      {showNotes ? (
+        <Box role="region" aria-label="AI notes" sx={{ mx: 2, mt: 1.5, p: 1.5, borderRadius: 2, bgcolor: 'rgba(161,66,244,0.08)', border: '1px solid rgba(161,66,244,0.28)', textAlign: 'left', maxHeight: '45%', overflowY: 'auto', flexShrink: 0 }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            <SparkleIcon sx={{ fontSize: 18, color: '#c58af9' }} />
+            <Typography variant="body2" sx={{ fontWeight: 700, flex: 1 }}>AI notes</Typography>
+            {summary ? (
+              <Tooltip title={copied ? 'Copied' : 'Copy notes as Markdown'}>
+                <IconButton
+                  size="small"
+                  aria-label="Copy AI notes"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(summaryToMarkdown(summary)).then(() => setCopied(true), () => {});
+                    setTimeout(() => setCopied(false), 1500);
+                  }}
+                >
+                  <CopyIcon sx={{ fontSize: 16 }} />
+                </IconButton>
+              </Tooltip>
+            ) : null}
+            {isHost && onSummarize && (!summary || stale || summarizing) ? (
+              <Button size="small" variant="outlined" onClick={onSummarize} disabled={summarizing} sx={{ borderColor: 'rgba(197,138,249,0.5)', color: '#c58af9' }}>
+                {summarizing ? 'Generating…' : summary ? 'Update AI notes' : 'Generate AI notes'}
+              </Button>
+            ) : null}
+          </Stack>
+          {summaryError ? <Typography variant="caption" color="error.light" sx={{ display: 'block', mt: 0.75 }}>{summaryError}</Typography> : null}
+          {summary ? (
+            <>
+              <Typography variant="body2" sx={{ mt: 1, lineHeight: 1.55 }}>{summary.summary}</Typography>
+              <NotesList title="Key points" items={summary.keyPoints} />
+              <NotesList title="Decisions" items={summary.decisions} />
+              <NotesList
+                title="Action items"
+                items={summary.actionItems.map((a) => (a.owner ? <><strong>{a.owner}</strong> — {a.task}</> : a.task))}
+              />
+              <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 1 }}>
+                Generated by {summary.generatedBy} from {summary.entryCount} transcript lines{stale ? ' · transcript has grown since' : ''}
+              </Typography>
+            </>
+          ) : !summaryError ? (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+              Summarize the conversation into key points, decisions and action items — shared with everyone.
+            </Typography>
+          ) : null}
+        </Box>
       ) : null}
 
       <Box sx={{ flex: 1, overflowY: 'auto', px: 2.25, py: 2, contentVisibility: 'auto' }}>

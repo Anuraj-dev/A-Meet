@@ -5,6 +5,8 @@ import {
   getRoomUsers,
   isUserInRoom,
   getUserRoom,
+  getRoomSockets,
+  getRoomStartedAt,
 } from '../src/socket/room-manager.js';
 
 // room-manager holds module-level Maps, so each test uses unique room/socket IDs
@@ -28,6 +30,26 @@ describe('room-manager', () => {
     expect(users[0].id).toBe('u2');
     // The most recent socket wins, so a reconnect's fresh socket is the target.
     expect(users[0].socketId).toBe('sock-b');
+  });
+
+  it('getRoomSockets lists every socket (all tabs) with its user', () => {
+    addUser('room-socks', 'sock-x', user('u9', 'Cy'));
+    addUser('room-socks', 'sock-y', user('u9', 'Cy'));
+    expect(getRoomSockets('room-socks').map(([socketId, u]) => [socketId, u.id])).toEqual([
+      ['sock-x', 'u9'], ['sock-y', 'u9'],
+    ]);
+    expect(getRoomSockets('nope')).toEqual([]);
+  });
+
+  it('remembers when the room first filled and forgets it once empty', () => {
+    const before = Date.now();
+    addUser('room-clock', 'sock-c1', user('u10', 'Di'));
+    const started = getRoomStartedAt('room-clock');
+    expect(started).toBeGreaterThanOrEqual(before);
+    addUser('room-clock', 'sock-c2', user('u11', 'Ed'));
+    expect(getRoomStartedAt('room-clock')).toBe(started);
+    removeUser('sock-c1'); removeUser('sock-c2');
+    expect(getRoomStartedAt('room-clock')).toBeNull();
   });
 
   it('reports membership via isUserInRoom', () => {

@@ -2,6 +2,7 @@ import { Routes, Route } from 'react-router';
 import LandingPage from './pages/LandingPage';
 import LobbyPage from './pages/LobbyPage';
 import RoomPage from './pages/RoomPage';
+import LeftMeetingPage from './pages/LeftMeetingPage';
 import LinkDiscordPage from './pages/LinkDiscordPage';
 import ProtectedRoute from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -43,6 +44,14 @@ export default function App() {
                 <RoomPage />
               </RoomGuard>
             </ErrorBoundary>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/left/:roomId"
+        element={
+          <ProtectedRoute>
+            <LeftMeetingPage />
           </ProtectedRoute>
         }
       />

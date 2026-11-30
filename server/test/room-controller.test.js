@@ -5,6 +5,7 @@ import { createApp } from '../src/app.js';
 import { signToken, COOKIE_NAME } from '../src/middleware/auth.js';
 import { Room } from '../src/models/Room.js';
 import { useMongoMemoryServer } from './helpers/mongo.js';
+import { forgetEnded, isMeetingEnded } from '../src/rooms/ended-meetings.js';
 
 // Route-level integration tests for room.controller.js driven through
 // room.routes.js with real Mongoose models against an in-memory MongoDB. The
@@ -153,6 +154,9 @@ describe('DELETE /api/rooms/scheduled/:roomId (cancelScheduledRoom)', () => {
 
     const doc = await Room.findOne({ roomId: 'cap-quiz-low' });
     expect(doc.active).toBe(false);
+    // Admissions already past their room read see the cancel too.
+    expect(isMeetingEnded('cap-quiz-low')).toBe(true);
+    forgetEnded('cap-quiz-low');
   });
 
   it('rejects a non-owner and leaves the meeting active', async () => {
@@ -189,6 +193,32 @@ describe('GET /api/rooms/:roomId (getRoom)', () => {
     // the client can resolve host-only UI. Also covers a deleted admin account.
     expect(res.body.admin?._id).toBe(owner.id);
     expect(res.body.host?._id).toBe(owner.id);
+  });
+
+  it('tells a breakout room which main meeting it belongs to', async () => {
+    const owner = makeUser();
+    await seedScheduledRoom(owner, { roomId: 'brk-outr-oom', parentRoomId: 'mai-nmee-tng' });
+
+    const res = await authed('get', '/api/rooms/brk-outr-oom', owner);
+    expect(res.body.parentRoomId).toBe('mai-nmee-tng');
+
+    await seedScheduledRoom(owner, { roomId: 'not-abre-ako' });
+    expect((await authed('get', '/api/rooms/not-abre-ako', owner)).body.parentRoomId).toBeNull();
+  });
+
+  it('reports who is in the call right now (for the lobby)', async () => {
+    const { addUser, removeUser } = await import('../src/socket/room-manager.js');
+    const owner = makeUser();
+    await seedScheduledRoom(owner, { roomId: 'who-sher-eee' });
+    addUser('who-sher-eee', 'sock-p1', { id: 'p1', name: 'Ada', email: 'a@x.io', avatar: 'a.png' });
+    addUser('who-sher-eee', 'sock-p2', { id: 'p2', name: 'Bob', email: 'b@x.io', avatar: '' });
+    try {
+      const res = await authed('get', '/api/rooms/who-sher-eee', owner);
+      expect(res.body.presentCount).toBe(2);
+      expect(res.body.present).toEqual([{ name: 'Ada', avatar: 'a.png' }, { name: 'Bob', avatar: '' }]);
+    } finally {
+      removeUser('sock-p1'); removeUser('sock-p2');
+    }
   });
 
   it('404s on an unknown room id', async () => {

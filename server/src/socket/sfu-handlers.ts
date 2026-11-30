@@ -15,6 +15,10 @@ import {
   listOtherProducers, removePeer, closeRoomIfEmpty,
 } from '../sfu/sfu-rooms.js';
 import { Room } from '../models/Room.js';
+import { prepareAdmission, type AdmissionDenial } from '../rooms/meeting-admission.js';
+import { markMeetingEnded } from '../rooms/ended-meetings.js';
+import { endBreakoutSession } from './breakout-handlers.js';
+import { getPolicy } from '../rooms/room-policy.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
 import { getUserRoom } from './room-manager.js';
 import { logger } from '../config/logger.js';
@@ -28,13 +32,53 @@ import type { SfuHandRaiseUpdatePayload } from '@a-meet/contracts';
 // the chat effect's join-room.
 const socketRoom = new Map<string, string>();
 
-export function registerSfuHandlers(io: Server, socket: Socket) {
+const ADMISSION_ERRORS: Record<AdmissionDenial, string> = {
+  'not-found': 'Room not found',
+  ended: 'Meeting has ended',
+  locked: 'This meeting is locked',
+};
+
+/**
+ * Drop this socket's media peer (transports cascade to producers/consumers),
+ * tell the room, and free the router if it emptied. No-op without a peer.
+ */
+export function releaseSfuPeer(socket: Pick<Socket, 'id' | 'to'>) {
+  const roomId = socketRoom.get(socket.id);
+  if (!roomId) return;
+  removePeer(roomId, socket.id);
+  socketRoom.delete(socket.id);
+  socket.to(roomId).emit('sfu-peer-left', { socketId: socket.id });
+  closeRoomIfEmpty(roomId);
+  logger.info({ event: 'peer.left', roomId, socketId: socket.id }, 'peer left SFU room');
+}
+
+export interface SfuHooks {
+  /** Fully leave the socket's current meeting (presence, recorder, attendance, media). */
+  leaveMeeting?: () => void;
+}
+
+export function registerSfuHandlers(io: Server, socket: Socket, hooks: SfuHooks = {}) {
   // Register a rate-limited event handler: each invocation spends a token from
   // the named per-socket bucket before the handler runs. `signaling` covers the
   // high-frequency SFU handshake; `chat` covers reactions/raise-hand. Host
   // moderation + teardown events stay unguarded (host-gated and low-frequency).
-  const on = (event: string, bucket: 'signaling' | 'chat', handler: (...args: any[]) => void): void => {
-    socket.on(event as never, socketRateLimiter.guard(socket, bucket, event, handler) as never);
+  //
+  // The ack is normalized here, once: Socket.IO events can arrive without an
+  // acknowledgement (or with the ack as the only argument), and an unguarded
+  // `callback(...)` in a catch block would turn into an unhandled rejection
+  // that takes the whole process down. Handlers always get (payload, ack).
+  const on = (
+    event: string,
+    bucket: 'signaling' | 'chat',
+    handler: (payload: any, callback: (response: unknown) => void) => unknown,
+  ): void => {
+    const normalized = (...args: unknown[]) => {
+      const last = args.at(-1);
+      const ack = typeof last === 'function' ? last as (response: unknown) => void : () => {};
+      const payload = typeof args[0] === 'function' ? undefined : args[0];
+      return handler(payload, ack);
+    };
+    socket.on(event as never, socketRateLimiter.guard(socket, bucket, event, normalized as never) as never);
   };
 
   // 1) Entry point: lazily create the room's Router, register this peer, and
@@ -53,11 +97,30 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
       if (error) throw new Error(error);
       const roomId = value.roomId;
 
-      const roomDoc = await Room.findOne({ roomId });
-      if (!roomDoc) throw new Error('Room not found');
-      if (roomDoc.active === false) throw new Error('Meeting has ended');
+      // Same admission as join-room: existing + active meeting, lock, and
+      // breakouts entered only through their parent.
+      const admission = await prepareAdmission(roomId, socket.user.id);
+      const before = admission.check();
+      if (!before.ok) throw new Error(ADMISSION_ERRORS[before.reason]);
 
       const room = await getOrCreateRoom(roomId);
+      // Router creation awaited: the host may have locked the meeting or the
+      // socket may have gone in the meantime. Re-check right before registering
+      // the peer, and release a router nobody ended up using.
+      const after = admission.check();
+      if (!after.ok || socket.disconnected) {
+        closeRoomIfEmpty(roomId);
+        throw new Error(after.ok ? 'Disconnected' : ADMISSION_ERRORS[after.reason]);
+      }
+      // One meeting per socket: entering another meeting's media fully leaves
+      // the current one first (presence and media), decided now, after the awaits.
+      const presence = getUserRoom(socket.id);
+      if (presence && presence !== roomId) hooks.leaveMeeting?.();
+      const media = socketRoom.get(socket.id);
+      if (media && media !== roomId) {
+        releaseSfuPeer(socket);
+        if (getUserRoom(socket.id) !== media) socket.leave(media);
+      }
       addPeer(roomId, socket.id, socket.user);
       socketRoom.set(socket.id, roomId);
       socket.join(roomId); // idempotent with chat's join; makes SFU self-sufficient
@@ -200,6 +263,11 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
       // Per-peer producer cap (DoS guard): a legitimate client tops out at four
       // tracks (mic, camera, screen video, screen audio); reject beyond the cap.
       if (peer.producers.size >= MAX_PRODUCERS_PER_PEER) throw new Error('too many producers');
+      // Host controls: presenting may be limited to the admin.
+      if (appData?.source === 'screen' && roomId && !getPolicy(roomId).allowScreenShare
+          && !isRoomAdmin(await Room.findOne({ roomId }), socket.user?.id)) {
+        throw new Error('Presenting is turned off by the host');
+      }
 
       const producer = await transport.produce({ kind, rtpParameters, appData });
       peer.producers.set(producer.id, producer);
@@ -318,6 +386,23 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
     }
   });
 
+  // 6b) Pause one of your own consumers (data saver: stop receiving video).
+  on('sfu-pause-consumer', 'signaling', async (payload = {}, callback) => {
+    try {
+      const { error, value } = validateSfuPayload<{ consumerId: string }>(
+        sfuSchemas['sfu-pause-consumer'], payload,
+      );
+      if (error) throw new Error(error);
+      const peer = getPeer(socketRoom.get(socket.id), socket.id);
+      const consumer = peer?.consumers.get(value.consumerId);
+      if (!consumer) throw new Error('consumer not found');
+      await consumer.pause();
+      callback({ paused: true });
+    } catch (err: any) {
+      callback({ error: err.message });
+    }
+  });
+
   // 7) A newcomer asks for producers already present so it can consume them.
   on('sfu-get-producers', 'signaling', (payload, callback) => {
     const { error } = validateSfuPayload(sfuSchemas['sfu-get-producers'], payload);
@@ -418,7 +503,12 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
     // on the SFU-off E2E harness, where `socketRoom` is never populated.
     const roomId = socketRoom.get(socket.id) ?? getUserRoom(socket.id);
     if (!roomId) return;
-    io.in(roomId).emit('sfu-reaction', { emoji: value.emoji, socketId: socket.id });
+    const send = () => io.in(roomId).emit('sfu-reaction', { emoji: value.emoji, socketId: socket.id });
+    if (getPolicy(roomId).allowReactions) { send(); return; }
+    // Host controls: reactions limited to the admin.
+    return Room.findOne({ roomId })
+      .then((room) => { if (isRoomAdmin(room, socket.user?.id)) send(); })
+      .catch(() => {});
   });
 
   // 13) Host ends the meeting for everyone: verify the caller is the room host,
@@ -429,9 +519,17 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
     try {
       const room = await Room.findOne({ roomId });
       if (!isRoomAdmin(room, socket.user?.id)) return;
+      // Admission reads the room once; mark the end in memory first so an
+      // admission already past that read can't register a peer afterwards.
+      markMeetingEnded(roomId);
       io.to(roomId).emit('sfu-meeting-ended');
       await Room.updateOne({ roomId }, { $set: { active: false } });
-    } catch { /* ignore */ }
+      // Its breakout rooms end with it (kept listed until that succeeds, so
+      // ending again retries).
+      await endBreakoutSession(io, roomId, 'sfu-meeting-ended');
+    } catch (err) {
+      logger.warn({ event: 'meeting.endFailed', roomId, err: err instanceof Error ? err.message : String(err) }, 'could not fully end the meeting');
+    }
   });
 
   // --- Host moderation (M12) -------------------------------------------------
@@ -505,6 +603,32 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
     logger.info({ event: 'host.muteAll', roomId, by: socket.id }, 'host muted all');
   });
 
+  // Host lowers a raised hand (one, or everyone's). The target's own client is
+  // told so its button resets; peers get the ordinary hand-state update.
+  function lowerHand(roomId: string, targetSocketId: string, peer = getPeer(roomId, targetSocketId)) {
+    if (!peer?.handRaised) return;
+    peer.handRaised = false;
+    io.to(targetSocketId).emit('sfu-hand-lowered', { by: socket.user?.name ?? 'The host' });
+    io.to(roomId).emit('sfu-hand-raise-update', { socketId: targetSocketId, raised: false });
+  }
+
+  socket.on('sfu-lower-hand', async (payload = {}) => {
+    const { error, value } = validateSfuPayload<{ socketId: string }>(
+      sfuSchemas['sfu-lower-hand'], payload,
+    );
+    if (error) return;
+    const roomId = await callerIsHost();
+    if (!roomId) return;
+    lowerHand(roomId, value.socketId);
+  });
+
+  socket.on('sfu-lower-all-hands', async () => {
+    const roomId = await callerIsHost();
+    if (!roomId) return;
+    for (const [targetSocketId, peer] of getRoom(roomId)?.peers ?? []) lowerHand(roomId, targetSocketId, peer);
+    logger.info({ event: 'host.lowerAllHands', roomId, by: socket.id }, 'host lowered all hands');
+  });
+
   // 16) Host asks one participant to unmute (a prompt; never forced).
   socket.on('sfu-request-unmute', async (payload = {}) => {
     const { error, value } = validateSfuPayload<{ socketId: string }>(
@@ -563,13 +687,5 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
 
   // 12) Teardown: closing the peer's transports cascades to its producers and
   //    consumers; tell others to drop this peer's tiles; free the room if empty.
-  socket.on('disconnect', () => {
-    const roomId = socketRoom.get(socket.id);
-    if (!roomId) return;
-    removePeer(roomId, socket.id);
-    socketRoom.delete(socket.id);
-    socket.to(roomId).emit('sfu-peer-left', { socketId: socket.id });
-    closeRoomIfEmpty(roomId);
-    logger.info({ event: 'peer.left', roomId, socketId: socket.id }, 'peer left SFU room');
-  });
+  socket.on('disconnect', () => releaseSfuPeer(socket));
 }

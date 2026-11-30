@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  Avatar, Box, Button, Chip, IconButton, InputAdornment, Link, Modal, TextField, Tooltip, Typography,
+  Avatar, Box, Button, Chip, IconButton, InputAdornment, Link, MenuItem, Modal, Popover, Select, TextField, Tooltip, Typography,
   useMediaQuery,
 } from '@mui/material';
 import {
@@ -8,12 +8,26 @@ import {
   Close as CloseIcon,
   ContentCopy as ContentCopyIcon,
   ErrorOutlineOutlined as ErrorOutlineIcon,
+  Lock as LockIcon,
+  AddReactionOutlined as AddReactionIcon,
+  PushPin as PinIcon,
+  PushPinOutlined as PinOutlineIcon,
+  Reply as ReplyIcon,
   Send as SendIcon,
 } from '@mui/icons-material';
+import { getPeerColor } from '../utils/peer-color';
 import { usePanelDialog } from '../hooks/usePanelDialog';
 
 interface ChatSender { id: string; name?: string; avatar?: string }
-export interface ChatMessage { id?: string; kind?: 'text'; type?: 'event' | 'chat'; text: string; ts: string | number | Date; sender?: ChatSender }
+export interface ChatMessage {
+  id?: string; kind?: 'text'; type?: 'event' | 'chat'; text: string; ts: string | number | Date; sender?: ChatSender;
+  /** Private message recipient (only sender + recipient ever receive these). */
+  to?: { id: string; name: string };
+  /** emoji → people who reacted. */
+  reactions?: Record<string, Array<{ id: string; name: string }>>;
+}
+
+const CHAT_REACTION_SET = ['👍', '❤️', '😂', '😮', '🎉', '🙏'] as const;
 const CHAT_MESSAGE_LIMIT = 16_000;
 const CHAT_COUNTER_THRESHOLD = 14_000;
 /** Collapse when text exceeds this many characters (spec: ~800). */
@@ -254,6 +268,23 @@ interface ChatPanelProps {
   sending: boolean;
   currentUserId?: string;
   onClose: () => void;
+  /** People you can message privately (excluding yourself). */
+  recipients?: Array<{ id: string; name: string }>;
+  /** null = everyone. */
+  recipientId?: string | null;
+  onRecipientChange?: (id: string | null) => void;
+  /**
+   * The private recipient this draft was addressed to has left. The draft
+   * stays bound to them and cannot be sent until the user picks a new audience.
+   */
+  departedRecipient?: { id: string; name: string } | null;
+  onReact?: (messageId: string, emoji: string) => void;
+  pinned?: ChatMessage | null;
+  /** Meeting admin: may pin/unpin public messages. */
+  canPin?: boolean;
+  onPin?: (messageId: string | null) => void;
+  /** Host turned chat off: show this instead of the composer. */
+  disabledReason?: string;
 }
 
 type CopyFeedback = { key: string; status: 'copied' | 'failed' };
@@ -288,7 +319,13 @@ function messageKey(msg: ChatMessage): string {
 
 // In-call chat. Desktop: a 372px wide in-flow side column.
 // Mobile: a bottom sheet (62vh, slides up over the video, with backdrop).
-export default function ChatPanel({ messages, input, setInput, onSend, sendError, sending, currentUserId, onClose }: ChatPanelProps) {
+export default function ChatPanel({
+  messages, input, setInput, onSend, sendError, sending, currentUserId, onClose,
+  recipients = [], recipientId = null, onRecipientChange, departedRecipient = null,
+  onReact, pinned = null, canPin = false, onPin, disabledReason,
+}: ChatPanelProps) {
+  const [reactAnchor, setReactAnchor] = useState<{ el: HTMLElement; messageId: string } | null>(null);
+  const recipient = recipients.find((r) => r.id === recipientId) ?? null;
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Monotonic token so only the latest copy request may apply feedback.
@@ -302,10 +339,12 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
   const tooLong = input.length > CHAT_MESSAGE_LIMIT;
   const composerError = tooLong
     ? `Messages can be at most ${CHAT_MESSAGE_LIMIT} characters.`
-    : sendError;
+    : departedRecipient
+      ? `${departedRecipient.name} left the meeting. Choose who to send this to.`
+      : sendError;
 
   function handleSubmit(event: FormEvent) {
-    if (tooLong) {
+    if (tooLong || departedRecipient) {
       event.preventDefault();
       return;
     }
@@ -378,7 +417,7 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
           display: 'flex',
           flexDirection: 'column',
           minHeight: 0,
-          bgcolor: { xs: 'rgba(10,12,22,0.97)', sm: 'background.paper' },
+          bgcolor: { xs: 'panel.sheet', sm: 'background.paper' },
           borderRadius: { xs: '20px 20px 0 0', sm: 3 },
           border: { sm: '1px solid rgba(255,255,255,0.06)' },
           boxShadow: { xs: '0 -8px 40px rgba(0,0,0,0.6)', sm: 'none' },
@@ -409,7 +448,7 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
           component="h2"
           ref={initialFocusRef}
           tabIndex={-1}
-          sx={{ fontFamily: '"Outfit", sans-serif', fontWeight: 600 }}
+          sx={{ fontFamily: '"Bricolage Grotesque", system-ui, sans-serif', fontWeight: 600 }}
         >
           In-call messages
         </Typography>
@@ -419,6 +458,29 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
           </IconButton>
         </Tooltip>
       </Box>
+
+      {pinned && (
+        <Box
+          role="region"
+          aria-label="Pinned message"
+          sx={{ mx: 2, mt: 1, px: 1.5, py: 1, borderRadius: 2, bgcolor: 'rgba(255,255,255,0.06)', border: '1px solid', borderColor: 'divider', display: 'flex', gap: 1, alignItems: 'flex-start' }}
+        >
+          <PinIcon sx={{ fontSize: 16, mt: 0.25, color: 'primary.main' }} />
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+              Pinned · {pinned.sender?.name ?? 'Someone'}
+            </Typography>
+            <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 4, overflow: 'hidden' }}>
+              {linkifyMessageText(pinned.text)}
+            </Typography>
+          </Box>
+          {canPin && onPin && (
+            <Tooltip title="Unpin">
+              <IconButton size="small" aria-label="Unpin message" onClick={() => onPin(null)}><CloseIcon sx={{ fontSize: 16 }} /></IconButton>
+            </Tooltip>
+          )}
+        </Box>
+      )}
 
       {/* Messages — role="log" so assistive tech politely announces new entries */}
       <Box role="log" aria-label="Chat messages" sx={{ flex: 1, overflowY: 'auto', px: 2, py: 1.5 }}>
@@ -471,13 +533,21 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
             >
               {!isMe && (
                 <Tooltip title={msg.sender?.name ?? ''}>
-                  <Avatar src={msg.sender?.avatar} alt={msg.sender?.name} sx={{ width: 30, height: 30, fontSize: 13 }}>
+                  <Avatar src={msg.sender?.avatar} alt={msg.sender?.name} sx={{ width: 30, height: 30, fontSize: 13, fontWeight: 700, color: '#fff', bgcolor: getPeerColor(msg.sender?.name) }}>
                     {msg.sender?.name?.[0]}
                   </Avatar>
                 </Tooltip>
               )}
               <Box sx={{ maxWidth: '74%' }}>
-                {!isMe && (
+                {msg.to ? (
+                  <Typography
+                    variant="caption"
+                    sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mx: 0.5, color: '#c58af9', justifyContent: isMe ? 'flex-end' : 'flex-start' }}
+                  >
+                    <LockIcon sx={{ fontSize: 12 }} />
+                    {isMe ? `Privately to ${msg.to.name}` : `Privately from ${msg.sender?.name ?? 'someone'}`}
+                  </Typography>
+                ) : !isMe && (
                   <Typography variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
                     {msg.sender?.name}
                   </Typography>
@@ -486,8 +556,9 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
                   sx={{
                     px: 1.5, py: 1,
                     borderRadius: isMe ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
-                    bgcolor: isMe ? 'primary.main' : 'rgba(255,255,255,0.08)',
-                    color: isMe ? 'primary.contrastText' : 'text.primary',
+                    bgcolor: msg.to ? 'rgba(161,66,244,0.22)' : isMe ? 'primary.main' : 'rgba(255,255,255,0.08)',
+                    color: isMe && !msg.to ? 'primary.contrastText' : 'text.primary',
+                    border: msg.to ? '1px solid rgba(197,138,249,0.45)' : 'none',
                     wordBreak: 'break-word',
                   }}
                 >
@@ -535,7 +606,71 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
                 >
                   {formatTime(msg.ts)}
                 </Typography>
+                {msg.reactions && Object.keys(msg.reactions).length > 0 && (
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.25, justifyContent: isMe ? 'flex-end' : 'flex-start' }}>
+                    {Object.entries(msg.reactions).map(([emoji, people]) => {
+                      const mine = people.some((p) => p.id === currentUserId);
+                      return (
+                        <Tooltip key={emoji} title={people.map((p) => p.name).join(', ')}>
+                          <Box
+                            component="button"
+                            type="button"
+                            aria-pressed={mine}
+                            aria-label={`${emoji} ${people.length}`}
+                            onClick={() => msg.id && onReact?.(msg.id, emoji)}
+                            sx={{
+                              display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 0.75, py: 0.1, borderRadius: 999,
+                              border: '1px solid', borderColor: mine ? 'primary.main' : 'divider', cursor: onReact ? 'pointer' : 'default',
+                              bgcolor: mine ? 'rgba(26,115,232,0.18)' : 'rgba(255,255,255,0.05)', color: 'text.primary', fontSize: 12,
+                            }}
+                          >
+                            <span aria-hidden>{emoji}</span>{people.length}
+                          </Box>
+                        </Tooltip>
+                      );
+                    })}
+                  </Box>
+                )}
               </Box>
+              {onReact && msg.id && (
+                <Tooltip title="Add reaction">
+                  <IconButton
+                    className="chat-copy-btn"
+                    size="small"
+                    aria-label={`Add reaction to message from ${from}`}
+                    onClick={(e) => setReactAnchor({ el: e.currentTarget, messageId: msg.id! })}
+                    sx={{ alignSelf: 'center', opacity: 0, transition: 'opacity 0.15s ease', color: 'text.secondary', width: 28, height: 28, '&:focus-visible': { opacity: 1 } }}
+                  >
+                    <AddReactionIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {canPin && onPin && msg.id && !msg.to && pinned?.id !== msg.id && (
+                <Tooltip title="Pin for everyone">
+                  <IconButton
+                    className="chat-copy-btn"
+                    size="small"
+                    aria-label={`Pin message from ${from}`}
+                    onClick={() => onPin(msg.id!)}
+                    sx={{ alignSelf: 'center', opacity: 0, transition: 'opacity 0.15s ease', color: 'text.secondary', width: 28, height: 28, '&:focus-visible': { opacity: 1 } }}
+                  >
+                    <PinOutlineIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {!isMe && onRecipientChange && msg.sender?.id && recipients.some((r) => r.id === msg.sender?.id) && (
+                <Tooltip title={`Reply privately to ${msg.sender.name ?? ''}`}>
+                  <IconButton
+                    className="chat-copy-btn"
+                    size="small"
+                    aria-label={`Reply privately to ${msg.sender.name ?? 'sender'}`}
+                    onClick={() => onRecipientChange(msg.sender!.id)}
+                    sx={{ alignSelf: 'center', opacity: 0, transition: 'opacity 0.15s ease', color: 'text.secondary', width: 28, height: 28, '&:focus-visible': { opacity: 1 } }}
+                  >
+                    <ReplyIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
               {/* Copy sits at the bubble edge (sibling, not absolute — avoids overflow clip). */}
               <Tooltip title={copyLabel}>
                 <IconButton
@@ -569,12 +704,62 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
         <div ref={bottomRef} />
       </Box>
 
+      <Popover
+        open={Boolean(reactAnchor)}
+        anchorEl={reactAnchor?.el}
+        onClose={() => setReactAnchor(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+        transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+        slotProps={{ paper: { sx: { borderRadius: 999, px: 0.5 } } }}
+      >
+        <Box sx={{ display: 'flex' }}>
+          {CHAT_REACTION_SET.map((emoji) => (
+            <IconButton
+              key={emoji}
+              aria-label={`React ${emoji}`}
+              onClick={() => { if (reactAnchor) onReact?.(reactAnchor.messageId, emoji); setReactAnchor(null); }}
+              sx={{ fontSize: 20, width: 38, height: 38 }}
+            >
+              {emoji}
+            </IconButton>
+          ))}
+        </Box>
+      </Popover>
+
       {/* Composer */}
+      {disabledReason ? (
+        <Box sx={{ px: 2, py: 2, borderTop: '1px solid', borderColor: 'divider', textAlign: 'center' }}>
+          <Typography variant="body2" color="text.secondary">{disabledReason}</Typography>
+        </Box>
+      ) : (
       <Box component="form" onSubmit={handleSubmit} sx={{ px: 2, py: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
+        {onRecipientChange && (recipients.length > 0 || departedRecipient) && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+            <Typography variant="caption" color="text.secondary" id="chat-recipient-label">Send to</Typography>
+            <Select
+              size="small"
+              variant="standard"
+              disableUnderline
+              value={departedRecipient ? departedRecipient.id : recipient ? recipient.id : ''}
+              displayEmpty
+              onChange={(e) => onRecipientChange(e.target.value ? String(e.target.value) : null)}
+              inputProps={{ 'aria-label': 'Send to' }}
+              sx={{ fontSize: 13, fontWeight: 600, color: recipient || departedRecipient ? '#c58af9' : 'text.primary' }}
+            >
+              <MenuItem value="">Everyone</MenuItem>
+              {departedRecipient && (
+                <MenuItem value={departedRecipient.id} disabled>{departedRecipient.name} (left)</MenuItem>
+              )}
+              {recipients.map((r) => <MenuItem key={r.id} value={r.id}>{r.name}</MenuItem>)}
+            </Select>
+          </Box>
+        )}
         <TextField
           fullWidth
           size="small"
-          placeholder="Send a message to everyone"
+          placeholder={departedRecipient
+            ? `Private message to ${departedRecipient.name}`
+            : recipient ? `Send a private message to ${recipient.name}` : 'Send a message to everyone'}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           autoComplete="off"
@@ -585,7 +770,7 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
               sx: { borderRadius: 999, bgcolor: 'rgba(255,255,255,0.04)' },
               endAdornment: (
                 <InputAdornment position="end">
-                  <IconButton type="submit" size="small" aria-label="Send message" disabled={!input.trim() || tooLong || sending} color="primary">
+                  <IconButton type="submit" size="small" aria-label="Send message" disabled={!input.trim() || tooLong || sending || Boolean(departedRecipient)} color="primary">
                     <SendIcon fontSize="small" />
                   </IconButton>
                 </InputAdornment>
@@ -603,6 +788,7 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
           </Typography>
         )}
       </Box>
+      )}
     </Box>
   );
 

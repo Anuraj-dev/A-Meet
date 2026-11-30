@@ -1,10 +1,52 @@
 # A-Meet — State
 
 > Google Meet clone (MERN + TypeScript strict + Material UI + Socket.io + mediasoup SFU), built in
-> staged milestones as a learning/portfolio project. · Last checkpoint: 2026-07-30
+> staged milestones as a learning/portfolio project. · Last checkpoint: 2026-11-29
 
 ## 🚧 In progress / next
 
+- **2026-11-29 "beyond Meet" feature run — on branch `claude/dazzling-archimedes-l97tap`, not
+  yet merged/deployed.** Shipped (each with unit + two-browser E2E): keyboard shortcuts +
+  hold-Space push-to-talk; polls + audience Q&A (Activities panel); shared whiteboard; meeting
+  clock + per-person talk time; local recording with room-wide REC indicator; AI meeting notes
+  (Groq, admin-triggered); raised-hand queue + host lower hand(s); meeting lock + ask-to-join;
+  background blur + virtual backgrounds (MediaPipe, self-hosted); private chat messages;
+  breakout rooms; attendance CSV; connection-quality indicator. Real-SFU E2E now also covers
+  connection quality, host lower-hands and a remote peer receiving a virtual background.
+  Later the same run: chat reactions + admin-pinned message, data saver (stop incoming video),
+  hide self view, auto-lower hand, host controls (chat/present/reactions), PWA install, lobby
+  "who's in the call", and a visual overhaul (framed stage, muted peer palette, grouped
+  control bar, unified warm panels/dialogs, landing feature strip). Two real bugs found by
+  E2E and fixed: camera-on-after-join black self tile (play() on srcObject swap) and early
+  camera click dropped before media setup.
+  UX round: "You're muted" hint (local clone of the mic, speech detector), post-call screen
+  /left/:roomId with Rejoin, command palette (Ctrl/Cmd+K + More > Search all actions), lobby
+  remembers camera/mic (exact saved id, falls back if unplugged), phone control bar (5 buttons;
+  hand/people/activities move into More), one-time first-call tip.
+  Menu simplification: the More menu is ~6 items (backgrounds, whiteboard, record, PiP, Host
+  tools, Settings, search). Host tools = one dialog (permissions, lock, breakouts, attendance,
+  mute all); Settings = one dialog (incoming video, self view, sound effects, shortcuts). Copy
+  link lives only in the header. Phones get a 3-column tile row (hand, people, polls, react,
+  transcript, audio) at the top of More.
+  Sound design: `client/src/services/sound-engine.ts` renders every cue sample-by-sample in
+  code (no files, no APIs): bell / marimba / FM-Rhodes / air models, 8-line FDN room reverb,
+  BS.1770 loudness matching per tier (knock -20, notify -23, subtle -27 LUFS), look-ahead
+  limiter at -1.5 dBFS, all in D major pentatonic. `sounds.ts` only plays: renders on first
+  use, caches, pre-renders the rest in idle time, rotates 3 takes for message/reaction,
+  drops repeats within 120 ms, volume slider in Settings (`ameet:sfxvol`, squared taper).
+  `sound-policy.ts` decides when: join/leave chime once per 2 s burst and not at all above
+  10 people; chat/reaction sounds drop to 35% while you present or speak (`setFocus` from
+  RoomPage); per-category switches people/chat/social (`ameet:sfxcat`) with preview buttons
+  in Settings. Knock and your own controls follow only the main switch.
+  Gotcha: keep the AudioContext closing ~3s after the last cue (an always-open context
+  crackles with WebRTC on Linux/PipeWire). `SOUND_WAV_DIR=dir npx vitest run
+  src/services/sound-engine.test.ts` writes WAV previews; `e2e/tests/sound-design.spec.js`
+  listens to real Chromium output.
+  Also: npm audit fix (main's audit gate was red) and
+  restored the TURN-over-TLS README section (coturn doc test was red on main).
+  Next candidates: chat reactions/pins, PWA install, noise-cancellation toggle, dial-in is out
+  of scope. Live captions UI is intentionally NOT coming back (decision); transcripts stay
+  ephemeral (no Mongo recaps) by the same privacy decision.
 - **Chat + transcription rework: COMPLETE.** All six tickets #192–#197 merged and closed
   (PRs #205, #198, #199, #200, #207, #208); prod backend deployed and healthy on the chat-
   contract build, client ships via Vercel. Benchmark artifact with per-model routing verdicts:
@@ -37,11 +79,17 @@
 
 ## Architecture map
 
-- `client/src/` — React+Vite+MUI strict TS. Chat (bubbles, copy, collapse, linkify)
+- `client/src/` — React+Vite+MUI strict TS. New-feature hooks: `useCallShortcuts`,
+  `useCollab`, `useWhiteboard`, `useTalkTime`, `useRecorder`, `useHandQueue`, `useKnock`;
+  blur `services/background-blur.ts` (+ `VideoEffect` / `setVideoEffect` in useMediasoup);
+  MediaPipe wasm served by the Vite plugin in `client/vite.config.js`. Chat (bubbles, copy, collapse, linkify)
   `components/ChatPanel.tsx`; composer/send state `pages/RoomPage.tsx`; transcript panel
   (finals-only) `components/TranscriptPanel.tsx`; room UI `components/room/`; SFU hooks `hooks/`.
 - `server/src/` — Express + Socket.io + mediasoup. Chat + transcript socket handlers
-  `socket/handlers.ts`; rate limiting `socket/rate-limit.ts`; transcript store
+  `socket/handlers.ts`; polls/Q&A/whiteboard/recording presence `socket/collab-handlers.ts`
+  (+ `poll-manager`, `qa-manager`, `whiteboard-manager`); AI notes `socket/summary-handlers.ts`
+  + `transcription/meeting-summarizer.ts`; lock/knock `socket/access-handlers.ts` +
+  `rooms/room-access.ts`; rate limiting `socket/rate-limit.ts`; transcript store
   `socket/transcript-manager.ts`; SFU `socket/sfu-handlers.ts`; transcription `transcription/`.
 - `shared/src/` — `@a-meet/contracts` (chat ack union + transcript events in `events.ts`).
 - `bot/src/` — discord.js bot workspace.
@@ -75,6 +123,29 @@
 - **Host mute is consent-based** — server-side producer pause, no force-unmute.
 
 ## Gotchas (don't re-break these)
+
+- **Running server tests / E2E in a sandbox that blocks fastdl.mongodb.org:** pull `mongo:7`
+  with Docker, `docker cp` its `/usr/bin/mongod` out, and set `MONGOMS_SYSTEM_BINARY` to it.
+  If the pinned Playwright can't find its browser, point `launchOptions.executablePath` at the
+  preinstalled Chromium via a local (untracked) config override.
+- **Theme radius trap:** `shape.borderRadius` is 16, so `borderRadius: 2` in sx = 32px (pill).
+  Use explicit px strings for small cards.
+- **E2E video sampling must use the largest on-screen `<video>`** — the hidden PiP composite
+  video draws every tile and will fool colour/edge checks.
+- **Heavy MediaPipe E2E flakes with many workers on a 4-core box**; run with `--workers=1`
+  (CI already does).
+- **Chrome's default fake mic is a sparse beep** — the muted-speech detector rightly ignores it;
+  E2E for that feature launches Chrome with a speech-like WAV (`--use-file-for-fake-audio-capture`).
+- **Lobby tests must clear localStorage** (remembered devices persist between tests).
+- **Collab state is in-memory** (polls, Q&A, whiteboard, recorders, AI notes, lock/knocks): a
+  server restart clears it and re-opens locked rooms. Intentional for now.
+- **Poll/Q&A broadcasts are per-recipient** (`getRoomSockets` fan-out) — never `io.to(room)`
+  a PollDto/QuestionDto, it would leak `myVote`/`mine`.
+- **Camera producers use `stopTracks: false`** — mediasoup's replaceTrack would otherwise stop
+  the raw camera when a background effect swaps tracks (froze remote video). Never remove it.
+- **Breakout rooms are real Room docs** with `parentRoomId`; closing sets them `active:false`.
+- **`useHandQueue` uses arrival sequence numbers, not `Date.now()`** — render must stay pure
+  (react-hooks/purity lint).
 
 - **A PR with merge conflicts (CONFLICTING/DIRTY) triggers NO GitHub Actions at all** —
   `pull_request` workflows build the merge commit, which doesn't exist. Checks silently show

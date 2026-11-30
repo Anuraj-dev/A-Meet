@@ -1,3 +1,4 @@
+import { formatDuration } from '../hooks/useTalkTime';
 import { useMemo, useState } from 'react';
 import {
   Avatar, Box, Button, Divider, IconButton, InputAdornment,
@@ -18,17 +19,23 @@ import {
   Stars as SpotlightIcon,
   VideocamOff as VideocamOffIcon,
 } from '@mui/icons-material';
+import { getPeerColor } from '../utils/peer-color';
 import { usePanelDialog } from '../hooks/usePanelDialog';
 
 export interface PersonItem {
   id: string; name?: string; avatar?: string; audioOn?: boolean; videoOn?: boolean;
   handRaised?: boolean; isSpeaking?: boolean; isLocal?: boolean; isHost?: boolean; pinned?: boolean;
+  /** Accumulated speaking time this meeting. */
+  talkMs?: number;
+  /** 1-based position in the raised-hand queue. */
+  handOrder?: number;
 }
 interface PeoplePanelProps {
   people?: PersonItem[]; currentUserIsHost?: boolean; onClose: () => void;
   onPin?: (person: PersonItem) => void; onSpotlight?: (person: PersonItem) => void;
   onMute?: (person: PersonItem) => void; onAskUnmute?: (person: PersonItem) => void;
   onRemove?: (person: PersonItem) => void; onMuteAll?: () => void; onAskUnmuteAll?: () => void;
+  onLowerHand?: (person: PersonItem) => void; onLowerAllHands?: () => void;
 }
 interface PersonMenu { anchor: HTMLElement; person: PersonItem }
 
@@ -61,7 +68,10 @@ export default function PeoplePanel({
   onRemove,
   onMuteAll,
   onAskUnmuteAll,
+  onLowerHand,
+  onLowerAllHands,
 }: PeoplePanelProps) {
+  const anyHandRaised = people.some((p) => p.handRaised);
   const isMobile = useMediaQuery((theme) => theme.breakpoints.down('sm'));
   const [query, setQuery] = useState('');
   const [menuFor, setMenuFor] = useState<PersonMenu | null>(null); // { anchor, person }
@@ -74,6 +84,7 @@ export default function PeoplePanel({
     // who need attention at the top, like Meet.
     return [...list].sort((a, b) => {
       if (!!b.handRaised !== !!a.handRaised) return b.handRaised ? 1 : -1;
+      if (a.handRaised && b.handRaised) return (a.handOrder ?? Infinity) - (b.handOrder ?? Infinity);
       if (!!b.isSpeaking !== !!a.isSpeaking) return b.isSpeaking ? 1 : -1;
       return (a.name ?? '').localeCompare(b.name ?? '');
     });
@@ -168,6 +179,18 @@ export default function PeoplePanel({
           </Box>
         )}
 
+        {currentUserIsHost && onLowerAllHands && anyHandRaised && (
+          <Box sx={{ px: 2, pt: 1 }}>
+            <Button
+              size="small" fullWidth variant="outlined" startIcon={<PanToolIcon sx={{ fontSize: 16 }} />}
+              onClick={onLowerAllHands}
+              sx={{ borderRadius: 999, color: 'text.primary', borderColor: 'divider', '&:hover': { borderColor: 'text.secondary' } }}
+            >
+              Lower all hands
+            </Button>
+          </Box>
+        )}
+
         {/* Search */}
         <Box sx={{ px: 2, py: 1.5 }}>
           <TextField
@@ -204,7 +227,7 @@ export default function PeoplePanel({
               }}
             >
               <Box sx={{ position: 'relative', flexShrink: 0 }}>
-                <Avatar src={p.avatar} alt={p.name} sx={{ width: 36, height: 36, fontSize: 15 }}>
+                <Avatar src={p.avatar} alt={p.name} sx={{ width: 36, height: 36, fontSize: 15, fontWeight: 700, color: '#fff', bgcolor: getPeerColor(p.name) }}>
                   {p.name?.[0]}
                 </Avatar>
                 {/* Speaking ring — green, the live-voice cue */}
@@ -223,14 +246,26 @@ export default function PeoplePanel({
                 <Typography variant="body2" noWrap sx={{ fontWeight: 500 }}>
                   {p.name}{p.isLocal ? ' (You)' : ''}
                 </Typography>
-                {p.isHost && (
-                  <Typography variant="caption" color="text.secondary">Admin</Typography>
+                {(p.isHost || (p.talkMs ?? 0) >= 1000) && (
+                  <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+                    {[p.isHost ? 'Admin' : null, (p.talkMs ?? 0) >= 1000 ? `Spoke ${formatDuration(p.talkMs!)}` : null].filter(Boolean).join(' · ')}
+                  </Typography>
                 )}
               </Box>
 
               {/* Status icons */}
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0, color: 'text.secondary' }}>
-                {p.handRaised && <PanToolIcon titleAccess="Hand raised" sx={{ fontSize: 18, color: 'warning.main' }} />}
+                {p.handRaised && (
+                  <Box
+                    component="span"
+                    role="img"
+                    aria-label={p.handOrder ? `Hand raised, number ${p.handOrder} in queue` : 'Hand raised'}
+                    sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25, color: 'warning.main' }}
+                  >
+                    <PanToolIcon aria-hidden sx={{ fontSize: 18 }} />
+                    {p.handOrder ? <Typography component="span" variant="caption" sx={{ fontWeight: 700 }}>{p.handOrder}</Typography> : null}
+                  </Box>
+                )}
                 {p.pinned && <PinIcon titleAccess="Pinned" sx={{ fontSize: 16, color: 'primary.main' }} />}
                 {!p.videoOn && <VideocamOffIcon titleAccess="Camera off" sx={{ fontSize: 18 }} />}
                 {p.audioOn
@@ -272,6 +307,12 @@ export default function PeoplePanel({
           <MenuItem onClick={() => { onSpotlight(menuPerson); closeMenu(); }}>
             <ListItemIcon><SpotlightIcon fontSize="small" /></ListItemIcon>
             <ListItemText>Spotlight for everyone</ListItemText>
+          </MenuItem>
+        )}
+        {currentUserIsHost && onLowerHand && menuPerson?.handRaised && (
+          <MenuItem onClick={() => { onLowerHand(menuPerson); closeMenu(); }}>
+            <ListItemIcon><PanToolIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>Lower hand</ListItemText>
           </MenuItem>
         )}
         {currentUserIsHost && (onMute || onAskUnmute) && <Divider />}

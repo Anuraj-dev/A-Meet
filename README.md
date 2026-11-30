@@ -19,7 +19,7 @@
   <a href="#deployment">Deployment</a>
 </p>
 
-A-Meet is a video call app. You sign in with Google, click "New meeting", and send the link. Everyone who opens the link signs in, waits in the lobby, and joins the room. The room has camera and microphone controls, screen share with optional tab audio, chat, emoji reactions, raise hand, a Picture-in-Picture mini player, and a shared transcript.
+A-Meet is a video call app. You sign in with Google, click "New meeting", and send the link. Everyone who opens the link signs in, waits in the lobby, and joins the room. The room has camera and microphone controls with background blur and virtual backgrounds, screen share with optional tab audio, chat with private messages, emoji reactions, a raised-hand queue, breakout rooms, live polls, audience Q&A, a shared whiteboard, local recording, a Picture-in-Picture mini player, a shared transcript with AI meeting notes, and a meeting lock with ask-to-join, an attendance report, and a connection-quality indicator.
 
 The API server is Express and Socket.io. It starts mediasoup worker subprocesses for the media, so audio and video pass through the machine you run it on. You need MongoDB, a Google OAuth client, and a JWT secret. Transcription also needs Deepgram and Groq API keys. Without a Deepgram key, the server logs a warning and transcription stays unavailable.
 
@@ -32,6 +32,24 @@ The API server is Express and Socket.io. It starts mediasoup worker subprocesses
 - **Admin controls.** The meeting admin can mute one participant or everyone, remove a participant, spotlight a speaker, and end the meeting. Muting pauses the participant's producer on the server. Nobody is switched back on. A muted participant can only ask to unmute.
 - **In-call audio and video tools.** Each participant has a volume slider, and the call has a master output volume. Mic gain runs through a GainNode, and a speaking ring follows an AnalyserNode. The chat panel has an unread badge, reactions float over the call, and the layout chooser switches between auto, tiled, spotlight and sidebar.
 - **Picture-in-Picture and structured logs.** Auto Picture-in-Picture opens a mini player when the tab is hidden and closes it when you come back. The app draws all camera tiles onto a canvas and sends that canvas to a hidden video element, so it works only in Chromium-based browsers. The server writes Pino JSON logs with fields such as `roomId` and `socketId`. `/api/health` reports liveness, and `/api/health/ready` returns 503 when MongoDB is down or a mediasoup worker has died.
+
+- **Polls and audience Q&A.** The Activities panel holds live polls (2 to 10 options, optional anonymous voting, results update as people vote) and a Q&A board (ask anonymously, upvote, and the admin pins or marks questions answered). The server keeps them in memory with the room and sends each person their own view, so nobody sees who you voted for on an anonymous poll.
+- **A shared whiteboard.** Anyone can start a whiteboard from the More menu. It takes over the stage for everyone, with the cameras in a side rail, and each person can hide it for themselves. It has a pen, highlighter and eraser, seven colours, four sizes, per-person undo (Ctrl+Z) and PNG download. The server validates every stroke.
+- **AI meeting notes.** The admin can turn the shared transcript into a summary, key points, decisions and action items with owners, through the same Groq account as transcription. Everyone sees the notes, can copy them as Markdown, and gets them at the top of the transcript download.
+- **Local recording.** Record meeting saves the meeting tab, with everyone's audio and your microphone, to your own computer as a WebM file. Nothing is uploaded. Everyone in the call sees a REC badge and a notice while anyone records.
+- **Background blur and virtual backgrounds.** MediaPipe selfie segmentation blurs your background (two strengths) or replaces it with one of five built-in backgrounds or your own image, before the camera leaves your browser. The model and wasm load from the app's own origin the first time you use it, and the choice is remembered.
+- **Breakout rooms.** The admin splits the meeting into up to 20 rooms, shuffled evenly or placed by hand. Everyone moves automatically with their microphone and camera state, and can return to the main room at any time. The admin sees who is in each room, can join any of them, message every room at once, and close them all to bring everyone back.
+- **Private messages.** Pick a person in the chat's Send to menu, or Reply privately on their message. Only the two of you receive it.
+- **Attendance report.** The admin downloads a CSV of everyone who joined, when they first joined and last left, and how many minutes they spent in the meeting.
+- **Host controls and chat extras.** The admin can turn chat, presenting and reactions off for everyone else, and pin a chat message for the whole room. Anyone can react to chat messages with emoji.
+- **Comfort settings.** Turn off incoming video to save data (audio and presentations keep flowing), hide your own tile, and your raised hand lowers itself once you start talking. The lobby shows who is already in the call.
+- **Small things that save time.** Ctrl+K (or More > Search all actions) finds any action by typing. Talk while muted and a one-tap Unmute prompt appears. Leaving shows how long you were there and a Rejoin button. The lobby remembers your camera and microphone. On phones the control bar keeps just the essentials.
+- **Musical sound cues, generated in code.** Join, leave, ask-to-join, chat, reactions, raised hands, mic and camera toggles, presenting and hanging up each have their own short melody, played on modelled instruments (glass bell, marimba, electric piano) in one key, with a room reverb, matched loudness and a limiter, so they sound like one set and never clip. Frequent sounds vary slightly each time and bursts don't pile up. A wave of arrivals plays one chime, meetings over 10 people skip join and leave sounds, and chat pings go soft while you present or talk. Settings has a volume slider, separate switches for join/leave, chat, and reactions/hands, and a preview button for each. No audio files are shipped.
+- **Installable app.** A-Meet installs as a standalone app with a New meeting shortcut.
+- **Connection quality.** Signal bars in the header show round-trip time and packet loss from live WebRTC stats, and a notice appears when your connection stays poor.
+- **Meeting lock and ask to join.** The admin can lock a meeting. People already in the call stay; newcomers ask to join from the lobby, and the admin admits or denies them from a pop-up. The server enforces the lock for presence and for media.
+- **Meet-style keyboard shortcuts.** Ctrl+D toggles the microphone, Ctrl+E the camera, Ctrl+Alt+C chat, Ctrl+Alt+P people, Ctrl+Alt+H raise hand, and ? lists them all. Hold Space to talk while muted.
+- **Meeting clock, talk time and a raised-hand queue.** The header shows how long the meeting has run. The People panel shows how long each person has spoken, numbers raised hands in the order they went up, and lets the admin lower one hand or all of them.
 
 ## Running it locally
 
@@ -106,6 +124,7 @@ The server reads `server/.env`, and the client reads `client/.env`. The server e
 | `DEEPGRAM_TRANSCRIPTION_MODEL` | `nova-3` | Deepgram model. |
 | `GROQ_TRANSCRIPTION_MODEL` | `whisper-large-v3` | Groq Whisper model. |
 | `GROQ_TRANSCRIPT_MERGE_MODEL` | `qwen/qwen3.6-27b` | Groq model that merges the two transcripts. |
+| `GROQ_SUMMARY_MODEL` | the merge model | Groq model that writes the AI meeting notes. |
 | `DISCORD_BOT_API_KEY` | empty | Shared key the Discord bot sends. Empty disables the integration. |
 | `DISCORD_LINK_TOKEN_TTL` | `10m` | Lifetime of the Discord account link token. |
 | `LOG_LEVEL` | `debug` in development, `info` in production | Pino log level. |
@@ -141,6 +160,79 @@ bot/      Discord bot, a thin discord.js client for the API
 e2e/      Playwright end-to-end tests
 deploy/   EC2, TURN and observability scripts
 ```
+
+## TURN over TLS (5349)
+
+coturn exposes UDP and TCP on `3478` plus TURN-over-TLS on `5349`. The TLS
+certificate is for the public TURN hostname (for example, `turn.example.com`), which must
+have an A record pointing to the node's Elastic IP before issuance. The certificate is
+obtained with **HTTP-01**, not DNS-01: the existing Nginx configuration already owns port
+80, so `deploy/nginx.conf` explicitly lists both the API and TURN hostnames and serves only
+`/.well-known/acme-challenge/` from
+`/var/www/certbot` and redirects every other HTTP request to HTTPS. This avoids DNS
+provider credentials while retaining the current API redirect.
+
+Before provisioning, ensure the EC2 security group allows TCP `80` (ACME), UDP and TCP
+`3478`, TCP `5349`, and UDP `49160-49200` (the configured relay range). Copy the coturn
+template into the ignored host-local config and replace its placeholders, including the
+public/private `external-ip` mapping and TURN secret:
+
+```bash
+cd ~/ameet
+cp coturn/turnserver.conf.example coturn/turnserver.conf
+# edit coturn/turnserver.conf: YOUR_DOMAIN, YOUR_PUBLIC_IP, TURN_SECRET_PLACEHOLDER
+
+# Apply deploy/nginx.conf with API_DOMAIN and TURN_DOMAIN replaced, then make its ACME webroot available.
+sudo install -d -m 0755 /var/www/certbot
+sudo nginx -t && sudo systemctl reload nginx
+
+# Installs certbot if needed, obtains/reuses the certificate, copies the certificate and
+# private key to coturn/certs/, starts coturn, and enables the standard certbot.timer.
+sudo env TURN_DOMAIN=turn.example.com TURN_EMAIL=ops@example.com \
+  A_MEET_DIR="$HOME/ameet" ./deploy/setup-coturn-tls.sh setup
+```
+
+`setup-coturn-tls.sh` first writes and fetches a temporary public HTTP-01 challenge, so it
+stops before Certbot if TURN DNS, Nginx, or TCP port 80 is not ready. It is idempotent: Certbot
+retains a valid certificate, then the script copies it into the bind-mounted `coturn/certs/`
+directory and recreates only the coturn container. It also installs a Certbot deploy hook at
+`/etc/letsencrypt/renewal-hooks/deploy/a-meet-coturn`; the normal `certbot.timer` invokes
+that hook only after a successful renewal of the TURN certificate, so coturn restarts with the
+new keypair. EC2 auto-recovery restarts the same EBS-backed instance but does not run this
+provisioning script; the operator must re-run `setup-coturn-tls.sh setup` after recovery if
+the TURN service needs to be restored. The certificate files and generated coturn config remain
+host-local and are gitignored.
+
+Verify the listener certificate itself before testing media:
+
+```bash
+openssl s_client -connect turn.example.com:5349 -servername turn.example.com </dev/null
+sudo systemctl status certbot.timer
+docker compose -f docker-compose.coturn.yml logs --tail=100 coturn
+```
+
+#### Force-relay verification: UDP, TCP, and TLS
+
+Build a test client with the real `VITE_TURN_DOMAIN`, `VITE_TURN_USERNAME`, and
+`VITE_TURN_SECRET`, then set `VITE_FORCE_RELAY=1`. For each row below, rebuild/redeploy the
+client with the listed `VITE_TURN_TRANSPORT`, join the same meeting from two independent
+networks, and confirm two-way audio and video. `VITE_FORCE_RELAY=1` makes the call fail
+instead of silently falling back to direct SFU media; `VITE_TURN_TRANSPORT` narrows the
+candidate list to prove the named path. Omit `VITE_TURN_TRANSPORT` in normal production
+builds so browsers receive all three fallback URIs.
+
+| Path | Build-time environment | Expected URI |
+|---|---|---|
+| UDP | `VITE_FORCE_RELAY=1 VITE_TURN_TRANSPORT=udp` | `turn:turn.example.com:3478?transport=udp` |
+| TCP | `VITE_FORCE_RELAY=1 VITE_TURN_TRANSPORT=tcp` | `turn:turn.example.com:3478?transport=tcp` |
+| TLS | `VITE_FORCE_RELAY=1 VITE_TURN_TRANSPORT=tls` | `turns:turn.example.com:5349?transport=tcp` |
+
+For each successful call, browser `chrome://webrtc-internals` should show the selected ICE
+candidate pair using a `relay` candidate; coturn logs should show an allocation for that test.
+Clear both verification variables and rebuild before returning the client to normal operation.
+TLS TURN here uses TCP `5349`; it does not use port 443 and therefore is not a fallback for
+networks that permit only outbound 443. Serving TURN on 443 requires a separate listener or
+endpoint and is an out-of-scope follow-up.
 
 ## Tests and checks
 

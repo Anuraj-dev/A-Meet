@@ -59,6 +59,7 @@ export const sfuSchemas = {
   // rejected at the edge like every other event, rather than acked as success.
   'sfu-get-producers': Joi.object({}),
   'sfu-resume-consumer': Joi.object({ consumerId: idField.required() }),
+  'sfu-pause-consumer': Joi.object({ consumerId: idField.required() }),
   'sfu-pause-producer': Joi.object({ producerId: idField.required() }),
   'sfu-resume-producer': Joi.object({ producerId: idField.required() }),
   'sfu-close-producer': Joi.object({ producerId: idField.required() }),
@@ -67,6 +68,7 @@ export const sfuSchemas = {
   'sfu-host-mute': Joi.object({ socketId: idField.required() }),
   'sfu-host-remove': Joi.object({ socketId: idField.required() }),
   'sfu-request-unmute': Joi.object({ socketId: idField.required() }),
+  'sfu-lower-hand': Joi.object({ socketId: idField.required() }),
   'sfu-spotlight': Joi.object({ socketId: idField.allow(null).default(null) }),
 } as const;
 

@@ -11,9 +11,9 @@ import {
   ChatOutlined as ChatOutlineIcon,
   Description as TranscriptIcon,
   DescriptionOutlined as TranscriptOffIcon,
-  ContentCopy as ContentCopyIcon,
   AutoAwesomeMosaic as AutoLayoutIcon,
   Check as CheckIcon,
+  Interests as ActivitiesIcon,
   EmojiEmotions as EmojiEmotionsIcon,
   GridView as TiledIcon,
   KeyboardArrowDown as KeyboardArrowDownIcon,
@@ -23,7 +23,6 @@ import {
   MoreVert as MoreVertIcon,
   PanTool as PanToolIcon,
   PeopleAlt as PeopleAltIcon,
-  PictureInPictureAlt as PipIcon,
   PresentToAll as PresentIcon,
   CancelPresentation as StopPresentIcon,
   Crop75 as SpotlightLayoutIcon,
@@ -33,7 +32,6 @@ import {
   ViewSidebar as SidebarLayoutIcon,
   ViewModule as LayoutIcon,
   VolumeUp as VolumeUpIcon,
-  VolumeOff as VolumeOffIcon,
 } from '@mui/icons-material';
 
 const LAYOUTS = [
@@ -74,21 +72,53 @@ export interface ControlBarProps {
   transcriptActive: boolean; transcriptAvailable: boolean; showTranscript: boolean; transcriptDisabled: boolean; onToggleTranscript: () => void;
   showPeople: boolean; peopleCount?: number; onTogglePeople: () => void;
   layoutMode?: LayoutMode; onLayoutChange: (mode: LayoutMode) => void;
-  soundEnabled: boolean; onToggleSound: () => void;
-  pipSupported: boolean; pipActive: boolean; onTogglePip: () => void;
-  onCopyLink: () => void; onLeave: () => void;
+  onLeave: () => void;
   micGain?: number; onMicGainChange: (value: number) => void;
   outputVolume?: number; onOutputVolumeChange: (value: number) => void;
   showPinToggle?: boolean; pinned?: boolean; onTogglePin?: () => void;
+  /** Feature entries injected by the room (activities, tools) into the More menu. */
+  moreItems?: MoreMenuItem[];
+  showActivities?: boolean; activitiesBadge?: number; onToggleActivities?: () => void;
+  /** Host controls: when set, the control is disabled and shows this reason. */
+  shareDisabledReason?: string; reactDisabledReason?: string;
+}
+
+export interface MoreMenuItem {
+  key: string;
+  label: string;
+  secondary?: string;
+  icon: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  /** Keep the menu open after clicking (for in-place toggles). */
+  keepOpen?: boolean;
 }
 
 // One round control button. `variant` drives the Meet-style color states.
 function CircleButton({ title, onClick, disabled = false, variant = 'idle', badge = 0, pressed, hasPopup, expanded, children }: CircleButtonProps) {
+  const lift = { '&:hover': { transform: 'translateY(-1px)' }, '&:active': { transform: 'translateY(0) scale(0.96)' } };
   const styles = {
-    idle: { bgcolor: 'control.idle', color: 'text.primary', '&:hover': { bgcolor: 'control.idleHover' } },
-    danger: { bgcolor: 'error.main', color: '#fff', '&:hover': { bgcolor: 'error.dark' } },
-    active: { bgcolor: 'primary.main', color: 'primary.contrastText', '&:hover': { bgcolor: 'primary.main', filter: 'brightness(0.92)' } },
-    warning: { bgcolor: 'warning.main', color: 'warning.contrastText', '&:hover': { bgcolor: 'warning.dark' } },
+    idle: {
+      background: 'linear-gradient(180deg, rgba(255,255,255,0.10), rgba(255,255,255,0.05))',
+      color: 'text.primary',
+      boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
+      '&:hover': { background: 'linear-gradient(180deg, rgba(255,255,255,0.16), rgba(255,255,255,0.08))', transform: 'translateY(-1px)' },
+    },
+    danger: {
+      background: 'linear-gradient(180deg, #f05a4f, #d9443a)', color: '#fff',
+      boxShadow: '0 6px 16px rgba(217,68,58,0.35), inset 0 1px 0 rgba(255,255,255,0.2)',
+      ...lift,
+    },
+    active: {
+      background: 'linear-gradient(180deg, #f07a55, #e2552f)', color: '#fff',
+      boxShadow: '0 6px 18px rgba(232,98,61,0.40), inset 0 1px 0 rgba(255,255,255,0.22)',
+      ...lift,
+    },
+    warning: {
+      background: 'linear-gradient(180deg, #f8c35e, #f0a52f)', color: 'warning.contrastText',
+      boxShadow: '0 6px 16px rgba(245,181,66,0.35), inset 0 1px 0 rgba(255,255,255,0.3)',
+      ...lift,
+    },
   }[variant];
 
   const btn = (
@@ -106,7 +136,8 @@ function CircleButton({ title, onClick, disabled = false, variant = 'idle', badg
       sx={{
         width: { xs: 44, sm: 50 },
         height: { xs: 44, sm: 50 },
-        '&.Mui-disabled': { bgcolor: 'control.idle', color: 'text.disabled', opacity: 0.55 },
+        transition: 'transform 0.16s ease, box-shadow 0.2s ease, background 0.2s ease',
+        '&.Mui-disabled': { background: 'rgba(255,255,255,0.05)', color: 'text.disabled', opacity: 0.55, boxShadow: 'none' },
         '& svg': { fontSize: { xs: 21, sm: 23 } },
         ...styles,
       }}
@@ -123,6 +154,30 @@ function CircleButton({ title, onClick, disabled = false, variant = 'idle', badg
   );
 }
 
+// Compact square action in the phone More menu (three per row).
+function PhoneTile({ label, icon, onClick, disabled = false }: { label: string; icon: ReactNode; onClick: () => void; disabled?: boolean }) {
+  return (
+    <MenuItem
+      data-tile="true"
+      disabled={disabled}
+      onClick={onClick}
+      sx={{
+        width: 'calc(33.333% - 8px)', m: '4px', flexDirection: 'column', gap: 0.5, py: 1.25,
+        borderRadius: '14px', bgcolor: 'rgba(255,255,255,0.05)', fontSize: 12, fontWeight: 600,
+        '& svg': { fontSize: 22 },
+      }}
+    >
+      {icon}
+      {label}
+    </MenuItem>
+  );
+}
+
+// Thin divider between control groups (desktop only).
+function GroupSep() {
+  return <Box aria-hidden sx={{ display: { xs: 'none', md: 'block' }, width: '1px', height: 28, mx: 0.5, bgcolor: 'rgba(255,255,255,0.10)' }} />;
+}
+
 export default function ControlBar({
   localAudioOn, hasMic, onToggleAudio,
   forcedMuteCount = 0,
@@ -134,13 +189,13 @@ export default function ControlBar({
   transcriptActive, transcriptAvailable, showTranscript, transcriptDisabled, onToggleTranscript,
   showPeople, peopleCount = 0, onTogglePeople,
   layoutMode = 'auto', onLayoutChange,
-  soundEnabled, onToggleSound,
-  pipSupported, pipActive, onTogglePip,
-  onCopyLink,
   onLeave,
   micGain = 1, onMicGainChange,
   outputVolume = 1, onOutputVolumeChange,
   showPinToggle = false, pinned = false, onTogglePin,
+  moreItems = [],
+  showActivities = false, activitiesBadge = 0, onToggleActivities,
+  shareDisabledReason, reactDisabledReason,
 }: ControlBarProps) {
   const isMobile = useMediaQuery((t) => t.breakpoints.down('sm'));
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
@@ -187,11 +242,11 @@ export default function ControlBar({
         px: { xs: 1, sm: 2 },
         py: { xs: 1, sm: 1.25 },
         borderRadius: 999,
-        bgcolor: 'control.surface',
-        backdropFilter: 'blur(12px)',
-        WebkitBackdropFilter: 'blur(12px)',
-        boxShadow: '0 6px 24px rgba(0,0,0,0.45)',
-        border: '1px solid rgba(255,255,255,0.06)',
+        background: 'linear-gradient(180deg, rgba(34,25,20,0.78), rgba(18,13,10,0.82))',
+        backdropFilter: 'blur(18px) saturate(1.2)',
+        WebkitBackdropFilter: 'blur(18px) saturate(1.2)',
+        boxShadow: '0 18px 50px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.07)',
+        border: '1px solid rgba(255,255,255,0.08)',
         maxWidth: '100%',
       }}
     >
@@ -231,10 +286,13 @@ export default function ControlBar({
         {localVideoOn ? <VideocamIcon /> : <VideocamOffIcon />}
       </CircleButton>
 
+      <GroupSep />
+
       {/* Screen share — desktop only (getDisplayMedia is unreliable on mobile) */}
       {!isMobile && (
         <CircleButton
-          title={isScreenSharing ? 'Stop presenting' : 'Present now'}
+          title={shareDisabledReason && !isScreenSharing ? shareDisabledReason : isScreenSharing ? 'Stop presenting' : 'Present now'}
+          disabled={Boolean(shareDisabledReason) && !isScreenSharing}
           onClick={onToggleShare}
           variant={isScreenSharing ? 'active' : 'idle'}
           pressed={isScreenSharing}
@@ -245,19 +303,24 @@ export default function ControlBar({
 
       {/* Reactions — desktop inline; on mobile lives in the More menu */}
       {!isMobile && (
-        <CircleButton title="Send a reaction" onClick={(e) => onReact(e.currentTarget)} variant="idle">
+        <CircleButton title={reactDisabledReason ?? 'Send a reaction'} disabled={Boolean(reactDisabledReason)} onClick={(e) => onReact(e.currentTarget)} variant="idle">
           <EmojiEmotionsIcon />
         </CircleButton>
       )}
 
-      <CircleButton
-        title={handRaised ? 'Lower hand' : 'Raise hand'}
-        onClick={onToggleHand}
-        variant={handRaised ? 'warning' : 'idle'}
-        pressed={handRaised}
-      >
-        <PanToolIcon />
-      </CircleButton>
+      {/* Phones keep only the essentials in the bar; hand/people/activities live in More. */}
+      {!isMobile && (
+        <CircleButton
+          title={handRaised ? 'Lower hand' : 'Raise hand'}
+          onClick={onToggleHand}
+          variant={handRaised ? 'warning' : 'idle'}
+          pressed={handRaised}
+        >
+          <PanToolIcon />
+        </CircleButton>
+      )}
+
+      <GroupSep />
 
       <CircleButton
         title={showChat ? 'Hide chat' : 'Show chat'}
@@ -270,7 +333,7 @@ export default function ControlBar({
       </CircleButton>
 
       {/* People panel toggle */}
-      {onTogglePeople && (
+      {onTogglePeople && !isMobile && (
         <CircleButton
           title={showPeople ? 'Hide people' : 'Show people'}
           onClick={onTogglePeople}
@@ -281,6 +344,20 @@ export default function ControlBar({
           <PeopleAltIcon />
         </CircleButton>
       )}
+
+      {onToggleActivities && !isMobile && (
+        <CircleButton
+          title={showActivities ? 'Hide activities' : 'Show activities'}
+          onClick={onToggleActivities}
+          variant={showActivities ? 'active' : 'idle'}
+          pressed={showActivities}
+          badge={!showActivities ? activitiesBadge : 0}
+        >
+          <ActivitiesIcon />
+        </CircleButton>
+      )}
+
+      <GroupSep />
 
       {/* Layout chooser — desktop only (irrelevant on a phone-sized stage) */}
       {!isMobile && (
@@ -341,9 +418,11 @@ export default function ControlBar({
             width: { xs: 58, sm: 76 },
             height: { xs: 44, sm: 50 },
             borderRadius: 999,
-            bgcolor: 'error.main',
+            background: 'linear-gradient(180deg, #f05a4f, #d33b31)',
             color: '#fff',
-            '&:hover': { bgcolor: 'error.dark' },
+            boxShadow: '0 8px 22px rgba(211,59,49,0.45), inset 0 1px 0 rgba(255,255,255,0.22)',
+            transition: 'transform 0.16s ease, filter 0.2s ease',
+            '&:hover': { filter: 'brightness(1.08)', transform: 'translateY(-1px)' },
             '& svg': { fontSize: { xs: 22, sm: 24 } },
           }}
         >
@@ -434,42 +513,30 @@ export default function ControlBar({
         onClose={closeMore}
         anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
         transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-        slotProps={{ paper: { sx: { mb: 1, minWidth: 220 } } }}
+        slotProps={{
+          paper: { sx: { mb: 1, width: isMobile ? 'min(360px, calc(100vw - 24px))' : 280, maxHeight: 'calc(100dvh - 120px)', overflowY: 'auto' } },
+          // Flex-wrap so phone tiles sit three to a row; DOM order (and arrow keys) unchanged.
+          list: { sx: { display: 'flex', flexWrap: 'wrap', px: 0.5 } },
+        }}
       >
-        {isMobile && (
-          <MenuItem onClick={() => { closeMore(); onReact(moreRef.current); }}>
-            <ListItemIcon><EmojiEmotionsIcon fontSize="small" /></ListItemIcon>
-            <ListItemText>Send a reaction</ListItemText>
+        {isMobile && <PhoneTile label={handRaised ? 'Lower hand' : 'Raise hand'} icon={<PanToolIcon color={handRaised ? 'warning' : undefined} />} onClick={() => { closeMore(); onToggleHand(); }} />}
+        {isMobile && onTogglePeople && <PhoneTile label="People" icon={<Badge badgeContent={peopleCount > 1 ? peopleCount : 0} color="error" max={9}><PeopleAltIcon /></Badge>} onClick={() => { closeMore(); onTogglePeople(); }} />}
+        {isMobile && onToggleActivities && <PhoneTile label="Polls" icon={<Badge badgeContent={activitiesBadge} color="error" variant="dot"><ActivitiesIcon /></Badge>} onClick={() => { closeMore(); onToggleActivities(); }} />}
+        {isMobile && <PhoneTile label="React" icon={<EmojiEmotionsIcon />} disabled={Boolean(reactDisabledReason)} onClick={() => { closeMore(); onReact(moreRef.current); }} />}
+        {isMobile && <PhoneTile label="Transcript" icon={transcriptActive ? <TranscriptIcon /> : <TranscriptOffIcon sx={{ opacity: 0.5 }} />} disabled={transcriptDisabled} onClick={() => { closeMore(); onToggleTranscript(); }} />}
+        {isMobile && <PhoneTile label="Audio" icon={<TuneIcon />} onClick={() => { closeMore(); setAudioAnchor(moreRef.current); }} />}
+        {isMobile && moreItems.length > 0 && <Divider sx={{ width: '100%', my: 0.5 }} />}
+        {moreItems.map((item) => (
+          <MenuItem
+            key={item.key}
+            disabled={item.disabled}
+            onClick={() => { if (!item.keepOpen) closeMore(); item.onClick(); }}
+            sx={{ width: 'calc(100% - 12px)' }}
+          >
+            <ListItemIcon>{item.icon}</ListItemIcon>
+            <ListItemText primary={item.label} secondary={item.secondary} />
           </MenuItem>
-        )}
-        {isMobile && (
-          <MenuItem onClick={() => { closeMore(); setAudioAnchor(moreRef.current); }}>
-            <ListItemIcon><TuneIcon fontSize="small" /></ListItemIcon>
-            <ListItemText>Audio settings</ListItemText>
-          </MenuItem>
-        )}
-        {isMobile && (
-          <MenuItem disabled={transcriptDisabled} onClick={() => { closeMore(); onToggleTranscript(); }}>
-            <ListItemIcon>{transcriptActive ? <TranscriptIcon fontSize="small" /> : <TranscriptOffIcon fontSize="small" sx={{ opacity: 0.5 }} />}</ListItemIcon>
-            <ListItemText>{transcriptAvailable ? 'Meeting transcript' : 'Start shared transcript'}</ListItemText>
-          </MenuItem>
-        )}
-        {isMobile && <Divider />}
-        <MenuItem onClick={() => { closeMore(); onCopyLink(); }}>
-          <ListItemIcon><ContentCopyIcon fontSize="small" /></ListItemIcon>
-          <ListItemText>Copy meeting link</ListItemText>
-        </MenuItem>
-        {pipSupported && (
-          <MenuItem onClick={() => { closeMore(); onTogglePip(); }}>
-            <ListItemIcon><PipIcon fontSize="small" /></ListItemIcon>
-            <ListItemText>{pipActive ? 'Close mini player' : 'Open mini player'}</ListItemText>
-          </MenuItem>
-        )}
-        <Divider />
-        <MenuItem onClick={() => { onToggleSound(); }}>
-          <ListItemIcon>{soundEnabled ? <VolumeUpIcon fontSize="small" /> : <VolumeOffIcon fontSize="small" />}</ListItemIcon>
-          <ListItemText primary="Sound effects" secondary={soundEnabled ? 'On' : 'Off'} />
-        </MenuItem>
+        ))}
       </Menu>
     </Box>
   );

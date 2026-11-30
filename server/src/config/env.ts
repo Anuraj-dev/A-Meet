@@ -90,6 +90,8 @@ export const env = {
     deepgramModel: process.env.DEEPGRAM_TRANSCRIPTION_MODEL || 'nova-3',
     groqModel: process.env.GROQ_TRANSCRIPTION_MODEL || 'whisper-large-v3',
     mergeModel: process.env.GROQ_TRANSCRIPT_MERGE_MODEL || 'qwen/qwen3.6-27b',
+    // Meeting notes (summary / decisions / action items). Falls back to the merge model.
+    summaryModel: process.env.GROQ_SUMMARY_MODEL || process.env.GROQ_TRANSCRIPT_MERGE_MODEL || 'qwen/qwen3.6-27b',
   },
 };
 

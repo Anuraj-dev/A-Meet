@@ -1,8 +1,8 @@
-import { useContext, useEffect, useRef, type MouseEvent, type ElementType } from 'react';
+import { useContext, useEffect, useRef, useState, type MouseEvent, type ElementType } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { motion } from 'framer-motion';
 import {
-  Avatar, Box, Button, FormControl,
+  Alert, Avatar, AvatarGroup, Box, Button, CircularProgress, FormControl,
   IconButton, InputLabel, MenuItem, Select,
   Stack, Tooltip, Typography,
 } from '@mui/material';
@@ -17,6 +17,12 @@ import {
   CheckRounded as CheckIcon,
 } from '@mui/icons-material';
 import { useAuth } from '../context/AuthContext';
+import socket from '../services/socket';
+import { useKnock } from '../hooks/useKnock';
+import api from '../api/axios';
+import { describePresence } from '../utils/presence-text';
+import { getPeerColor } from '../utils/peer-color';
+import type { RoomMetadataDto } from '@a-meet/contracts';
 import { useLobbyMedia } from '../hooks/useLobbyMedia';
 import { RoomMetaContext } from '../components/RoomGuard';
 import VideoTile from '../components/VideoTile';
@@ -104,6 +110,21 @@ export default function LobbyPage() {
   const previewRef = useRef<HTMLDivElement | null>(null);
 
   const roomMeta = useContext(RoomMetaContext);
+  // Who's already in the call — seeded from the guard's fetch, refreshed live.
+  const [presence, setPresence] = useState<{ count: number; people: Array<{ name: string; avatar: string }> } | null>(
+    () => (roomMeta && typeof roomMeta.presentCount === 'number' ? { count: roomMeta.presentCount, people: roomMeta.present ?? [] } : null),
+  );
+  useEffect(() => {
+    if (!roomId) return undefined;
+    const id = setInterval(() => {
+      api.get<RoomMetadataDto>(`/rooms/${roomId}`)
+        .then(({ data }) => {
+          if (typeof data?.presentCount === 'number') setPresence({ count: data.presentCount, people: data.present ?? [] });
+        })
+        .catch(() => { /* keep the last known state */ });
+    }, 10_000);
+    return () => clearInterval(id);
+  }, [roomId]);
   const scheduledMeta = roomMeta?.scheduledFor && roomMeta.title ? roomMeta : null;
   const isScheduled = Boolean(scheduledMeta);
 
@@ -117,7 +138,7 @@ export default function LobbyPage() {
 
   useEffect(() => () => stop(), [stop]);
 
-  function handleJoin() {
+  function enterRoom() {
     stop();
     navigate(`/room/${roomId}`, {
       state: {
@@ -131,6 +152,10 @@ export default function LobbyPage() {
       },
     });
   }
+
+  // Locked meetings: "Join now" becomes an ask-to-join request.
+  const knock = useKnock(socket, roomId ?? '', enterRoom);
+  const handleJoin = () => { void knock.askToJoin(); };
 
   const onToggleVideo = () => { playSound(videoOn ? 'toggleOff' : 'toggleOn'); toggleVideo(); };
   const onToggleAudio = () => { playSound(audioOn ? 'toggleOff' : 'toggleOn'); toggleAudio(); };
@@ -254,6 +279,7 @@ export default function LobbyPage() {
                 videoOn={videoOn}
                 audioOn={audioOn}
                 mirror
+                hideName
               />
               {!videoOn && (
                 <Typography sx={{
@@ -447,6 +473,24 @@ export default function LobbyPage() {
             </Box>
           )}
 
+          {/* Who's here */}
+          {presence && (
+            <Box component={motion.div} variants={item} sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 1.25 }}>
+              {presence.people.length > 0 && (
+                <AvatarGroup max={4} sx={{ '& .MuiAvatar-root': { width: 28, height: 28, fontSize: 12, fontWeight: 700, borderColor: DK.bg } }}>
+                  {presence.people.map((p, i) => (
+                    <Avatar key={`${p.name}-${i}`} src={p.avatar || undefined} alt={p.name} sx={{ bgcolor: getPeerColor(p.name), color: '#fff' }}>
+                      {p.name?.[0]}
+                    </Avatar>
+                  ))}
+                </AvatarGroup>
+              )}
+              <Typography sx={{ fontFamily: DK.font, fontSize: 14, color: DK.dim, fontWeight: 500 }}>
+                {describePresence(presence.people, presence.count)}
+              </Typography>
+            </Box>
+          )}
+
           {/* Room code */}
           <Box component={motion.div} variants={item} sx={{ mb: 3.5 }}>
             <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
@@ -462,19 +506,43 @@ export default function LobbyPage() {
 
           {/* Actions */}
           <Box component={motion.div} variants={item}>
-            <Button
-              variant="contained"
-              endIcon={<ArrowForwardIcon />}
-              onClick={handleJoin}
-              fullWidth
-              sx={{ ...primaryBtn, mb: 1.5 }}
-            >
-              Join now
-            </Button>
+            {knock.status === 'denied' && (
+              <Alert severity="warning" sx={{ mb: 1.5, borderRadius: 3 }}>
+                Someone in the meeting denied your request to join.
+              </Alert>
+            )}
+            {knock.error && (
+              <Alert severity="error" sx={{ mb: 1.5, borderRadius: 3 }}>{knock.error}</Alert>
+            )}
+            {knock.status === 'waiting' ? (
+              <Box role="status" sx={{ mb: 1.5, textAlign: 'center' }}>
+                <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', justifyContent: 'center', mb: 1 }}>
+                  <CircularProgress size={18} />
+                  <Typography sx={{ fontFamily: DK.font, fontWeight: 600 }}>Asking to be let in…</Typography>
+                </Stack>
+                <Typography variant="body2" sx={{ color: DK.dim, mb: 1.5 }}>
+                  This meeting is locked. You'll join as soon as the host admits you.
+                </Typography>
+                <Button fullWidth onClick={knock.cancel} sx={{ ...primaryBtn, bgcolor: DK.surface2 }}>
+                  Cancel request
+                </Button>
+              </Box>
+            ) : (
+              <Button
+                variant="contained"
+                endIcon={knock.status === 'checking' ? <CircularProgress size={16} color="inherit" /> : <ArrowForwardIcon />}
+                onClick={handleJoin}
+                disabled={knock.status === 'checking'}
+                fullWidth
+                sx={{ ...primaryBtn, mb: 1.5 }}
+              >
+                {knock.status === 'denied' ? 'Ask again' : 'Join now'}
+              </Button>
+            )}
 
             <Button
               fullWidth
-              onClick={() => navigate('/')}
+              onClick={() => { knock.withdraw(); navigate('/'); }}
               sx={{
                 bgcolor: DK.surface,
                 border: `1.5px solid ${DK.line2}`,
