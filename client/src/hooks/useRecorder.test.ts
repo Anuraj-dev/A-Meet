@@ -26,31 +26,46 @@ class FakeRecorder {
   /** The browser stopping the recorder on its own (encoder failure, track loss). */
   nativeStop() { this.state = 'inactive'; this.onstop?.(); }
 }
-// A tiny model of the Web Audio graph: which input tracks reach the recording
-// and at what gain, so tests can ask "is my mic audible in the file right now?".
-const connect = vi.fn();
-let sources: Array<{ track: FakeTrack; gain: { value: number } | null }> = [];
+// A tiny model of the Web Audio graph. Every node remembers what it is wired
+// to, so a test can ask "does my mic reach the recording's destination right
+// now, and through an open gate?" -- a source that is created but never fully
+// connected (mic -> gate -> destination) is not audible.
+interface FakeNode {
+  outputs: Set<FakeNode>;
+  gain?: { value: number };
+  track?: FakeTrack;
+  isDestination?: boolean;
+  stream?: FakeStream;
+  connect: (target: FakeNode) => FakeNode;
+}
+/** Observes every wiring call as (from, to). */
+const connect = vi.fn<(from: FakeNode, to: FakeNode) => void>();
+let nodes: FakeNode[] = [];
+function makeNode(extra: Partial<FakeNode>): FakeNode {
+  const node: FakeNode = {
+    outputs: new Set(),
+    ...extra,
+    connect: (target) => { node.outputs.add(target); connect(node, target); return target; },
+  };
+  nodes.push(node);
+  return node;
+}
 class FakeAudioContext {
-  createMediaStreamDestination() { return { stream: new FakeStream([new FakeTrack('audio')]) }; }
-  createMediaStreamSource(stream: FakeStream) {
-    const node = { track: stream.getTracks()[0], gain: null as { value: number } | null };
-    sources.push(node);
-    return {
-      connect: (target: any) => {
-        connect(target);
-        if (target?.gain) node.gain = target.gain;
-        return target;
-      },
-    };
-  }
-  createGain() {
-    const gain = { value: 1 };
-    return { gain, connect: (target: any) => { connect(target); return target; } };
-  }
+  createMediaStreamDestination() { return makeNode({ isDestination: true, stream: new FakeStream([new FakeTrack('audio')]) }); }
+  createMediaStreamSource(stream: FakeStream) { return makeNode({ track: stream.getTracks()[0] }); }
+  createGain() { return makeNode({ gain: { value: 1 } }); }
   close = vi.fn(async () => {});
 }
+const sourceNodes = () => nodes.filter((n) => n.track);
+function reachesDestination(node: FakeNode, seen = new Set<FakeNode>()): boolean {
+  if (node.isDestination) return true;
+  if (seen.has(node)) return false;
+  seen.add(node);
+  if (node.gain && node.gain.value <= 0) return false;
+  return [...node.outputs].some((next) => reachesDestination(next, seen));
+}
 /** Whether the given input track is audible in the recording mix. */
-const audible = (track: FakeTrack) => sources.some((s) => s.track === track && (s.gain ? s.gain.value > 0 : true));
+const audible = (track: FakeTrack) => sourceNodes().some((n) => n.track === track && reachesDestination(n));
 /** Promise whose settlement the test controls (no timing races). */
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -61,7 +76,7 @@ function deferred<T>() {
 let displayVideo: FakeTrack;
 beforeEach(() => {
   recorders = [];
-  sources = [];
+  nodes = [];
   connect.mockClear();
   displayVideo = new FakeTrack('video');
   (globalThis as any).MediaStream = FakeStream;
@@ -87,7 +102,7 @@ describe('useRecorder', () => {
     expect(result.current.recording).toBe(true);
     expect(onStateChange).toHaveBeenCalledWith(true);
     expect(audible(mic)).toBe(true); // tab audio + mic
-    expect(sources).toHaveLength(2);
+    expect(sourceNodes()).toHaveLength(2);
     expect(recorders[0].stream.getVideoTracks()).toEqual([displayVideo]);
     expect(recorders[0].options.mimeType).toMatch(/^video\/webm/);
   });
@@ -150,7 +165,7 @@ describe('useRecorder', () => {
   it('a recording started while muted never captures the mic until the call unmutes', async () => {
     const mic = new FakeTrack('audio');
     const gains: number[] = [];
-    connect.mockImplementation((target: any) => { if (target?.gain) gains.push(target.gain.value); });
+    connect.mockImplementation((from, to) => { const gate = from.gain ?? to.gain; if (gate) gains.push(gate.value); });
     const { result, rerender } = renderHook(
       ({ muted }) => useRecorder({ micTrack: mic as any, micMuted: muted, fileBase: 'room' }),
       { initialProps: { muted: true } },
