@@ -497,9 +497,6 @@ export default function RoomPage() {
 
   // Breakout rooms: follow assignments; carry mic/camera state between rooms.
   const mediaSnapshot = useRef({ audioOn: false, videoOn: false, videoDeviceId: devices.videoDeviceId, audioDeviceId: devices.audioDeviceId });
-  useEffect(() => {
-    mediaSnapshot.current = { audioOn: localAudioOn, videoOn: localVideoOn, videoDeviceId: devices.videoDeviceId, audioDeviceId: devices.audioDeviceId };
-  });
   const breakoutNote = useCallback((text: string) => pushNote({ kind: 'event', variant: 'info', text, duration: 8000 }), [pushNote]);
   const breakouts = useBreakouts(socket, { navigate, onMessage: breakoutNote, media: mediaSnapshot });
   const [breakoutOpen, setBreakoutOpen] = useState(false);
@@ -938,7 +935,7 @@ export default function RoomPage() {
       state: {
         reason: endForAll ? 'ended' : 'left',
         durationMs: Date.now() - joinedAtRef.current,
-        audioOn: localAudioOn,
+        audioOn: mediaSnapshot.current.audioOn, // persistent choice, not a push-to-talk hold
         videoOn: localVideoOn,
       },
     });
@@ -954,7 +951,7 @@ export default function RoomPage() {
     );
   };
 
-  useCallShortcuts({
+  const shortcuts = useCallShortcuts({
     audioOn: localAudioOn,
     onToggleAudio: () => { if (hasMic) handleToggleAudio(); },
     onToggleVideo: handleToggleVideo,
@@ -963,6 +960,11 @@ export default function RoomPage() {
     onToggleHand: handleToggleHand,
     onShowHelp: () => setShortcutsOpen(true),
     onOpenPalette: () => setPaletteOpen(true),
+  });
+  // Mic/camera carried into breakout moves: the persistent mic choice, never a
+  // push-to-talk hold (the next room can't see the key, so it would latch on).
+  useEffect(() => {
+    mediaSnapshot.current = { audioOn: localAudioOn && !shortcuts.isPushToTalkHeld(), videoOn: localVideoOn, videoDeviceId: devices.videoDeviceId, audioDeviceId: devices.audioDeviceId };
   });
 
   const reportWb = (error: string | null) => {

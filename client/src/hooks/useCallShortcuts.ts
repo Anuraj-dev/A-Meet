@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 export interface CallShortcutHandlers {
   /** Current mic state — push-to-talk only engages while muted. */
@@ -110,4 +110,9 @@ export function useCallShortcuts(handlers: CallShortcutHandlers) {
       window.removeEventListener('blur', releasePtt);
     };
   }, []);
+
+  // While Space is held the mic is live only transiently; anything that
+  // persists the mic choice (room moves, Rejoin) must treat it as muted.
+  const isPushToTalkHeld = useCallback(() => pttActive.current, []);
+  return { isPushToTalkHeld };
 }

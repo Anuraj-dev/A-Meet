@@ -164,6 +164,29 @@ describe('useCallShortcuts', () => {
       expect(h.onToggleAudio).toHaveBeenCalledTimes(2);
     });
 
+    it('reports the mic as held by push-to-talk only while Space is down', () => {
+      const h = handlers({ audioOn: false });
+      const { result, rerender } = renderHook((props: CallShortcutHandlers) => useCallShortcuts(props), { initialProps: h });
+      expect(result.current.isPushToTalkHeld()).toBe(false);
+
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      rerender({ ...h, audioOn: true });
+      // The mic is live, but only transiently: the user's real choice is muted.
+      expect(result.current.isPushToTalkHeld()).toBe(true);
+
+      fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+      expect(result.current.isPushToTalkHeld()).toBe(false);
+    });
+
+    it('stops reporting a hold once focus is lost', () => {
+      const h = handlers({ audioOn: false });
+      const { result, rerender } = renderHook((props: CallShortcutHandlers) => useCallShortcuts(props), { initialProps: h });
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+      rerender({ ...h, audioOn: true });
+      fireEvent.blur(window);
+      expect(result.current.isPushToTalkHeld()).toBe(false);
+    });
+
     it('is disabled when pushToTalk is false', () => {
       const h = handlers({ audioOn: false, pushToTalk: false });
       renderHook(() => useCallShortcuts(h));
