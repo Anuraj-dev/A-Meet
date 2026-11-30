@@ -29,6 +29,7 @@ function makeSocket(user, id) {
   return { id, user, handlers, on: (e, cb) => { handlers[e] = cb; }, emit: vi.fn() };
 }
 const call = (sock, event, payload) => new Promise((resolve) => sock.handlers[event](payload, resolve));
+const requestOf = (socketId) => findKnock(socketId)?.requestId;
 const sent = (io, target, event) => io.emits.filter((e) => e.target === target && e.event === event).map((e) => e.payload);
 
 let io; let hostSock; let guestSock;
@@ -71,9 +72,10 @@ describe('knocking', () => {
 
   it('a locked room puts the guest in the waiting list and alerts admins', async () => {
     await call(hostSock, 'room-lock', { locked: true });
-    expect(await call(guestSock, 'knock', { roomId: ROOM })).toEqual({ ok: true, status: 'waiting' });
+    expect(await call(guestSock, 'knock', { roomId: ROOM })).toEqual({ ok: true, status: 'waiting', requestId: requestOf('s-guest') });
+    expect(requestOf('s-guest')).toEqual(expect.any(String));
     const pending = sent(io, 's-host', 'knock-pending').at(-1);
-    expect(pending).toEqual([expect.objectContaining({ socketId: 's-guest', user: expect.objectContaining({ name: 'Gus' }) })]);
+    expect(pending).toEqual([expect.objectContaining({ socketId: 's-guest', requestId: requestOf('s-guest'), user: expect.objectContaining({ name: 'Gus' }) })]);
   });
 
   it('the admin admits: guest is told and may now join', async () => {
@@ -81,8 +83,9 @@ describe('knocking', () => {
     await call(guestSock, 'knock', { roomId: ROOM });
     expect(await mayJoinRoom(ROOM, guest)).toBe(false);
 
-    expect((await call(hostSock, 'knock-respond', { socketId: 's-guest', admit: true })).ok).toBe(true);
-    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true, roomId: ROOM }]);
+    const requestId = requestOf('s-guest');
+    expect((await call(hostSock, 'knock-respond', { socketId: 's-guest', requestId, admit: true })).ok).toBe(true);
+    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true, roomId: ROOM, requestId }]);
     expect(await mayJoinRoom(ROOM, guest)).toBe(true);
     expect(sent(io, 's-host', 'knock-pending').at(-1)).toEqual([]);
   });
@@ -90,8 +93,9 @@ describe('knocking', () => {
   it('the admin denies', async () => {
     await call(hostSock, 'room-lock', { locked: true });
     await call(guestSock, 'knock', { roomId: ROOM });
-    await call(hostSock, 'knock-respond', { socketId: 's-guest', admit: false });
-    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: false, roomId: ROOM }]);
+    const requestId = requestOf('s-guest');
+    await call(hostSock, 'knock-respond', { socketId: 's-guest', requestId, admit: false });
+    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: false, roomId: ROOM, requestId }]);
     expect(await mayJoinRoom(ROOM, guest)).toBe(false);
   });
 
@@ -100,7 +104,7 @@ describe('knocking', () => {
     const intruder = makeSocket({ id: 'u-x', name: 'X' }, 's-x');
     registerAccessHandlers(io, intruder);
     await call(guestSock, 'knock', { roomId: ROOM });
-    expect((await call(intruder, 'knock-respond', { socketId: 's-guest', admit: true })).error).toBeTruthy();
+    expect((await call(intruder, 'knock-respond', { socketId: 's-guest', requestId: requestOf('s-guest'), admit: true })).error).toBeTruthy();
     expect(await mayJoinRoom(ROOM, guest)).toBe(false);
   });
 
@@ -160,17 +164,61 @@ describe('one knock per socket', () => {
       addKnock(ROOM2, 's-guest', guest);
       return { admin: 'u-host', active: true };
     } }) });
-    const ack = await call(hostSock, 'knock-respond', { socketId: 's-guest', admit: true });
+    const ack = await call(hostSock, 'knock-respond', { socketId: 's-guest', requestId: requestOf('s-guest'), admit: true });
     expect(ack.error).toMatch(/no longer waiting/i);
     expect(findKnock('s-guest')).toMatchObject({ roomId: ROOM2 });
     expect(sent(io, 's-guest', 'knock-result')).toEqual([]);
     expect(await mayJoinRoom(ROOM, guest)).toBe(false);
   });
 
-  it('the answer names the meeting it is for', async () => {
+  it('the answer names the meeting and request it is for', async () => {
     await call(guestSock, 'knock', { roomId: ROOM });
-    await call(hostSock, 'knock-respond', { socketId: 's-guest', admit: true });
-    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true, roomId: ROOM }]);
+    const requestId = requestOf('s-guest');
+    await call(hostSock, 'knock-respond', { socketId: 's-guest', requestId, admit: true });
+    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true, roomId: ROOM, requestId }]);
+  });
+
+  it('an answer naming an older request is refused, even from the same meeting', async () => {
+    await call(guestSock, 'knock', { roomId: ROOM });
+    const stale = requestOf('s-guest');
+    await call(guestSock, 'knock', { roomId: ROOM }); // the guest re-asked
+    const ack = await call(hostSock, 'knock-respond', { socketId: 's-guest', requestId: stale, admit: false });
+    expect(ack.error).toMatch(/no longer waiting/i);
+    expect(listKnocks(ROOM)).toHaveLength(1);
+    expect(sent(io, 's-guest', 'knock-result')).toEqual([]);
+  });
+
+  it('an answer without a request id is refused', async () => {
+    await call(guestSock, 'knock', { roomId: ROOM });
+    expect((await call(hostSock, 'knock-respond', { socketId: 's-guest', admit: true })).error).toBeTruthy();
+    expect(await mayJoinRoom(ROOM, guest)).toBe(false);
+  });
+
+  it('cancelling while the room lookup is pending stops the knock being queued', async () => {
+    vi.mocked(Room.findOne).mockReturnValueOnce({ select: () => ({ lean: async () => {
+      guestSock.handlers['knock-cancel']();
+      return { admin: 'u-host', active: true };
+    } }) });
+    const ack = await call(guestSock, 'knock', { roomId: ROOM });
+    expect(ack.error).toMatch(/cancel/i);
+    expect(listKnocks(ROOM)).toEqual([]);
+  });
+
+  it('a cancel naming an older request leaves the current one waiting', async () => {
+    await call(guestSock, 'knock', { roomId: ROOM });
+    const stale = requestOf('s-guest');
+    await call(guestSock, 'knock', { roomId: ROOM2 });
+    guestSock.handlers['knock-cancel']({ requestId: stale });
+    expect(findKnock('s-guest')).toMatchObject({ roomId: ROOM2 });
+    guestSock.handlers['knock-cancel']({ requestId: requestOf('s-guest') });
+    expect(findKnock('s-guest')).toBeNull();
+  });
+
+  it('unlocking admits each waiting request by id', async () => {
+    await call(guestSock, 'knock', { roomId: ROOM });
+    const requestId = requestOf('s-guest');
+    await call(hostSock, 'room-lock', { locked: false });
+    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true, roomId: ROOM, requestId }]);
   });
 
   it('refuses a knock on an ended meeting', async () => {
@@ -212,8 +260,9 @@ describe('unlocking', () => {
   it('lets everyone waiting straight in', async () => {
     await call(hostSock, 'room-lock', { locked: true });
     await call(guestSock, 'knock', { roomId: ROOM });
+    const requestId = requestOf('s-guest');
     await call(hostSock, 'room-lock', { locked: false });
-    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true, roomId: ROOM }]);
+    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true, roomId: ROOM, requestId }]);
   });
 });
 

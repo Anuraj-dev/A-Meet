@@ -65,6 +65,9 @@ export function handleAccessDisconnect(io: IoLike, socketId: string) {
 }
 
 export function registerAccessHandlers(io: IoLike, socket: Socket) {
+  // Bumped by every knock and by knock-cancel: a knock whose room lookup sees a
+  // different value was superseded or cancelled meanwhile.
+  let knockAttempt = 0;
   const on = (event: string, fn: (payload: unknown, ack: Ack) => unknown) => {
     socket.on(event, socketRateLimiter.guard(socket, 'chat', event, (...args: unknown[]) => {
       const maybeAck = args.at(-1);
@@ -88,7 +91,7 @@ export function registerAccessHandlers(io: IoLike, socket: Socket) {
     if (!locked) {
       for (const k of listKnocks(roomId)) {
         removeKnock(k.socketId);
-        io.to(k.socketId).emit('knock-result', { admitted: true, roomId });
+        io.to(k.socketId).emit('knock-result', { admitted: true, roomId, requestId: k.requestId });
       }
       await notifyAdmins(io, roomId);
     }
@@ -98,18 +101,21 @@ export function registerAccessHandlers(io: IoLike, socket: Socket) {
   on('knock', async (payload, ack) => {
     const roomId = (payload as { roomId?: unknown } | undefined)?.roomId;
     if (typeof roomId !== 'string' || !ROOM_CODE.test(roomId)) return ack({ error: 'Invalid meeting code' });
+    const attempt = ++knockAttempt;
     const room = await loadRoom(roomId);
-    // The lookup awaited: a socket that left meanwhile must not leave a knock
-    // behind (its disconnect cleanup has already run).
+    // The lookup awaited: a socket that left (its disconnect cleanup has
+    // already run) or cancelled meanwhile must not leave a knock behind.
     if (socket.disconnected) return ack({ error: 'Disconnected' });
+    if (attempt !== knockAttempt) return ack({ error: 'Request cancelled' });
     if (!room) return ack({ error: 'Meeting not found' });
     if (room.active === false) return ack({ error: 'Meeting has ended' });
     if (canEnter(roomId, socket.user.id, isRoomAdmin(room, socket.user.id))) return ack({ ok: true, status: 'admitted' });
     const previous = addKnock(roomId, socket.id, socket.user);
+    const requestId = findKnock(socket.id)!.requestId;
     if (previous && previous !== roomId) await notifyAdmins(io, previous);
     await notifyAdmins(io, roomId);
     logger.info({ event: 'room.knock', roomId, userId: socket.user.id }, 'asked to join a locked meeting');
-    return ack({ ok: true, status: 'waiting' });
+    return ack({ ok: true, status: 'waiting', requestId });
   });
 
   on('room-policy-set', async (payload, ack) => {
@@ -129,13 +135,25 @@ export function registerAccessHandlers(io: IoLike, socket: Socket) {
     return ack({ ok: true, rows: attendanceReport(roomId) });
   });
 
-  socket.on('knock-cancel', () => handleAccessDisconnect(io, socket.id));
+  // Without a request id: withdraw everything, including a knock still in its
+  // room lookup. With one: withdraw only that request, so a stale cancel can't
+  // remove a newer knock.
+  socket.on('knock-cancel', (payload?: unknown) => {
+    const requestId = (payload as { requestId?: unknown } | undefined)?.requestId;
+    if (typeof requestId === 'string') {
+      if (findKnock(socket.id)?.requestId === requestId) handleAccessDisconnect(io, socket.id);
+      return;
+    }
+    knockAttempt += 1;
+    handleAccessDisconnect(io, socket.id);
+  });
 
   on('knock-respond', async (payload, ack) => {
-    const { socketId, admit: allow } = (payload ?? {}) as { socketId?: unknown; admit?: unknown };
-    if (typeof socketId !== 'string') return ack({ error: 'Invalid request' });
+    const { socketId, requestId, admit: allow } = (payload ?? {}) as { socketId?: unknown; requestId?: unknown; admit?: unknown };
+    if (typeof socketId !== 'string' || typeof requestId !== 'string') return ack({ error: 'Invalid request' });
+    // Answer only the request the admin saw, never a later one from the same socket.
     const knock = findKnock(socketId);
-    if (!knock) return ack({ error: 'That request is no longer waiting' });
+    if (!knock || knock.requestId !== requestId) return ack({ error: 'That request is no longer waiting' });
     if (getUserRoom(socket.id) !== knock.roomId || !isRoomAdmin(await loadRoom(knock.roomId), socket.user.id)) {
       return ack({ error: 'Only the meeting admin can let people in' });
     }
@@ -144,7 +162,7 @@ export function registerAccessHandlers(io: IoLike, socket: Socket) {
     if (findKnock(socketId)?.requestId !== knock.requestId) return ack({ error: 'That request is no longer waiting' });
     removeKnock(socketId);
     if (allow === true) admit(knock.roomId, knock.user.id);
-    io.to(socketId).emit('knock-result', { admitted: allow === true, roomId: knock.roomId });
+    io.to(socketId).emit('knock-result', { admitted: allow === true, roomId: knock.roomId, requestId });
     await notifyAdmins(io, knock.roomId);
     return ack({ ok: true });
   });
