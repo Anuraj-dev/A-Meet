@@ -56,6 +56,13 @@ function Tile({ label, pressed, onClick, children }: { label: string; pressed: b
 export default function BackgroundPicker({ open, value, onChange, onClose }: Props) {
   const [error, setError] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
+  // Bumped by every new choice, close and unmount: a file read that finishes
+  // after any of them is stale and must not override the user's choice.
+  const readToken = useRef(0);
+  useEffect(() => {
+    if (!open) readToken.current += 1;
+  }, [open]);
+  useEffect(() => () => { readToken.current += 1; }, []);
 
   const onFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -64,13 +71,18 @@ export default function BackgroundPicker({ open, value, onChange, onClose }: Pro
     if (!file.type.startsWith('image/')) { setError('Choose an image file (JPEG, PNG, WebP…)'); return; }
     if (file.size > MAX_UPLOAD_BYTES) { setError('That image is larger than 8 MB'); return; }
     setError('');
+    readToken.current += 1;
+    const token = readToken.current;
     const reader = new FileReader();
-    reader.onload = () => { if (typeof reader.result === 'string') onChange({ kind: 'custom', dataUrl: reader.result }); };
-    reader.onerror = () => setError("Couldn't read that image");
+    reader.onload = () => {
+      if (token !== readToken.current) return;
+      if (typeof reader.result === 'string') onChange({ kind: 'custom', dataUrl: reader.result });
+    };
+    reader.onerror = () => { if (token === readToken.current) setError("Couldn't read that image"); };
     reader.readAsDataURL(file);
   };
 
-  const pick = (c: BackgroundChoice) => onChange(c);
+  const pick = (c: BackgroundChoice) => { readToken.current += 1; onChange(c); };
   const is = (c: BackgroundChoice) => sameChoice(value, c);
 
   return (
