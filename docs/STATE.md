@@ -28,12 +28,16 @@
   mute all); Settings = one dialog (incoming video, self view, sound effects, shortcuts). Copy
   link lives only in the header. Phones get a 3-column tile row (hand, people, polls, react,
   transcript, audio) at the top of More.
-  Sound design: `client/src/services/sounds.ts` synthesizes every cue (glass bell, mallet,
-  FM electric piano, noise swoosh) in D major pentatonic through one shared room reverb +
-  compressor; new `knock` cue for ask-to-join. Gotcha: keep the AudioContext closing ~3s after
-  the last cue (an always-open context crackles with WebRTC on Linux/PipeWire).
-  `e2e/tests/sound-design.spec.js` renders each cue offline in Chromium and checks levels;
-  set SOUND_WAV_DIR to write WAV previews.
+  Sound design: `client/src/services/sound-engine.ts` renders every cue sample-by-sample in
+  code (no files, no APIs): bell / marimba / FM-Rhodes / air models, 8-line FDN room reverb,
+  BS.1770 loudness matching per tier (knock -20, notify -23, subtle -27 LUFS), look-ahead
+  limiter at -1.5 dBFS, all in D major pentatonic. `sounds.ts` only plays: renders on first
+  use, caches, pre-renders the rest in idle time, rotates 3 takes for message/reaction,
+  drops repeats within 120 ms, volume slider in Settings (`ameet:sfxvol`, squared taper).
+  Gotcha: keep the AudioContext closing ~3s after the last cue (an always-open context
+  crackles with WebRTC on Linux/PipeWire). `SOUND_WAV_DIR=dir npx vitest run
+  src/services/sound-engine.test.ts` writes WAV previews; `e2e/tests/sound-design.spec.js`
+  listens to real Chromium output.
   Also: npm audit fix (main's audit gate was red) and
   restored the TURN-over-TLS README section (coturn doc test was red on main).
   Next candidates: chat reactions/pins, PWA install, noise-cancellation toggle, dial-in is out

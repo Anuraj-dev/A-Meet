@@ -95,7 +95,7 @@ import type {
   TranscriptEntry,
   TranscriptState,
 } from '@a-meet/contracts';
-import { playSound, isSoundEnabled, toggleSound } from '../services/sounds';
+import { playSound, isSoundEnabled, toggleSound, getSoundVolume, setSoundVolume } from '../services/sounds';
 import { appLogger } from '../utils/logger';
 import { downloadTranscript, mergeTranscriptEntries } from '../utils/transcript';
 
@@ -221,6 +221,7 @@ export default function RoomPage() {
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [meetingEndedSnack, setMeetingEndedSnack] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(() => isSoundEnabled());
+  const [soundVolume, setSoundVolumeState] = useState(() => getSoundVolume());
   const [isHost, setIsHost] = useState(false);
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -2062,6 +2063,8 @@ export default function RoomPage() {
         onShowSelfChange={(on) => { if (on === hideSelf) toggleHideSelf(); }}
         soundEnabled={soundEnabled}
         onToggleSound={handleToggleSound}
+        soundVolume={soundVolume}
+        onSoundVolumeChange={(v, commit) => { setSoundVolumeState(setSoundVolume(v)); if (commit) playSound('message'); }}
         onShowShortcuts={() => setShortcutsOpen(true)}
       />
       {isHost && breakoutOpen && (

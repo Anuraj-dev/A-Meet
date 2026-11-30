@@ -8,6 +8,7 @@ function setup(overrides: Partial<SettingsDialogProps> = {}) {
     receiveVideo: true, onReceiveVideoChange: vi.fn(),
     showSelf: true, onShowSelfChange: vi.fn(),
     soundEnabled: true, onToggleSound: vi.fn(),
+    soundVolume: 0.8, onSoundVolumeChange: vi.fn(),
     onShowShortcuts: vi.fn(),
     ...overrides,
   };
@@ -31,6 +32,19 @@ describe('SettingsDialog', () => {
     expect(screen.getByRole('switch', { name: /show incoming video/i })).not.toBeChecked();
     expect(screen.getByRole('switch', { name: /show my own tile/i })).not.toBeChecked();
     expect(screen.getByRole('switch', { name: /sound effects/i })).not.toBeChecked();
+  });
+
+  it('sets the sound effects volume with a slider, previewing on release', () => {
+    const props = setup({ soundVolume: 0.8 });
+    const slider = screen.getByRole('slider', { name: /sound effects volume/i });
+    expect(slider).toHaveValue('80');
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    expect(props.onSoundVolumeChange).toHaveBeenLastCalledWith(0.75, true);
+  });
+
+  it('hides the volume slider while sound effects are off', () => {
+    setup({ soundEnabled: false });
+    expect(screen.queryByRole('slider', { name: /sound effects volume/i })).toBeNull();
   });
 
   it('opens the keyboard shortcuts', () => {

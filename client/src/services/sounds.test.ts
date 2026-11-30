@@ -1,137 +1,152 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// ── Minimal fake Web Audio graph that records what each cue schedules ──────────
-interface Osc { freq: number; start: number; stop: number }
-let oscs: Osc[] = [];
-let sources: Array<{ start: number; stop: number }> = [];
-let contexts: any[] = [];
-let made: Record<string, number> = {};
-const param = () => ({
-  value: 0,
-  setValueAtTime: vi.fn(function set(this: any, v: number) { this.value = v; return this; }),
-  linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), setTargetAtTime: vi.fn(),
+vi.mock('./sound-engine', async (importActual) => {
+  const actual = await importActual<typeof import('./sound-engine')>();
+  return { ...actual, renderCue: vi.fn(actual.renderCue) };
 });
-const node = () => ({ connect: vi.fn((n: any) => n), disconnect: vi.fn() });
+
+// ── Minimal fake Web Audio context that records what gets played ───────────────
+interface Played { left: Float32Array; right: Float32Array; gain: number }
+let played: Played[] = [];
+let contexts: FakeCtx[] = [];
 class FakeCtx {
-  currentTime = 0;
   sampleRate = 48000;
   state = 'running';
-  destination = node();
   closed = false;
+  destination = { connect: vi.fn() };
   constructor() { contexts.push(this); }
-  createOscillator() {
-    const o: any = { ...node(), type: 'sine', frequency: param(), detune: param(), addEventListener: vi.fn() };
-    o.start = (t: number) => { o._start = t; };
-    o.stop = (t: number) => { oscs.push({ freq: o.frequency.setValueAtTime.mock.calls[0]?.[0] ?? o.frequency.value, start: o._start, stop: t }); };
-    return o;
+  createBuffer(ch: number, len: number, sr: number) {
+    const data = Array.from({ length: ch }, () => new Float32Array(len));
+    return { sampleRate: sr, length: len, numberOfChannels: ch, getChannelData: (i: number) => data[i], copyToChannel: (src: Float32Array, i: number) => data[i].set(src) };
+  }
+  createGain() {
+    const g: any = { gain: { value: 1 }, disconnect: vi.fn() };
+    g.connect = vi.fn((n: any) => { g.to = n; return n; });
+    return g;
   }
   createBufferSource() {
-    const s: any = { ...node(), buffer: null, playbackRate: param(), addEventListener: vi.fn() };
-    s.start = (t: number) => { s._start = t; };
-    s.stop = (t: number) => { sources.push({ start: s._start, stop: t }); };
+    const s: any = { buffer: null, disconnect: vi.fn(), addEventListener: vi.fn() };
+    s.connect = vi.fn((n: any) => { s.to = n; return n; });
+    s.start = () => {
+      played.push({ left: s.buffer.getChannelData(0), right: s.buffer.getChannelData(1), gain: s.to?.gain?.value ?? 1 });
+    };
     return s;
   }
-  createGain() { return { ...node(), gain: param() }; }
-  createBiquadFilter() { return { ...node(), type: 'lowpass', frequency: param(), Q: param(), gain: param() }; }
-  createStereoPanner() { return { ...node(), pan: param() }; }
-  createConvolver() { made.convolver = (made.convolver ?? 0) + 1; return { ...node(), buffer: null }; }
-  createDynamicsCompressor() { made.compressor = (made.compressor ?? 0) + 1;
-    return this._comp(); }
-  _comp() { return { ...node(), threshold: param(), ratio: param(), attack: param(), release: param(), knee: param() }; }
-  createBuffer(ch: number, len: number) { const d = Array.from({ length: ch }, () => new Float32Array(len)); return { getChannelData: (i: number) => d[i], length: len, numberOfChannels: ch }; }
   resume() { return Promise.resolve(); }
   close() { this.closed = true; return Promise.resolve(); }
 }
 
-// D major pentatonic: D E F# A B.
-const PENTATONIC_CLASSES = [2, 4, 6, 9, 11];
-function pitchClass(freq: number) {
-  const midi = 69 + 12 * Math.log2(freq / 440);
-  return { midi, cls: ((Math.round(midi) % 12) + 12) % 12, cents: Math.abs(midi - Math.round(midi)) * 100 };
-}
-/** True if freq is a pentatonic note, or a whole-number harmonic of one. */
-function inKeyOrHarmonic(freq: number) {
-  for (let h = 1; h <= 12; h += 1) {
-    const { cls, cents } = pitchClass(freq / h);
-    if (cents < 8 && PENTATONIC_CLASSES.includes(cls)) return true;
-  }
-  return false;
-}
-/** Lowest pitch starting at each onset = the melody line. */
-function melody() {
-  const byStart = new Map<number, number>();
-  for (const o of oscs) {
-    const k = Math.round(o.start * 1000);
-    byStart.set(k, Math.min(byStart.get(k) ?? Infinity, o.freq));
-  }
-  return [...byStart.entries()].sort((a, b) => a[0] - b[0]).map(([, f]) => f);
-}
-
-let sounds: typeof import('./sounds');
-beforeEach(async () => {
-  vi.useFakeTimers();
-  oscs = []; sources = []; contexts = []; made = {};
-  (window as any).AudioContext = FakeCtx;
-  localStorage.clear();
+async function load() {
   vi.resetModules();
-  sounds = await import('./sounds');
+  const engine = await import('./sound-engine');
+  (engine.renderCue as any).mockClear();
+  const sounds = await import('./sounds');
+  return { engine, sounds };
+}
+
+beforeEach(() => {
+  played = []; contexts = [];
+  localStorage.clear();
+  (window as any).AudioContext = FakeCtx;
+  vi.useFakeTimers();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); });
 
-describe('sound design', () => {
-  it('has a distinct cue for every event, including someone asking to join', () => {
-    expect([...sounds.SOUND_NAMES].sort()).toEqual(
-      ['callEnd', 'join', 'knock', 'leave', 'message', 'raiseHand', 'reaction', 'shareStart', 'shareStop', 'toggleOff', 'toggleOn'].sort(),
-    );
-  });
-
-  it.each([
-    'callEnd', 'join', 'knock', 'leave', 'message', 'raiseHand', 'reaction', 'shareStart', 'shareStop', 'toggleOff', 'toggleOn',
-  ] as const)('%s is in key (D major pentatonic) and finishes within 1.6s', (name) => {
-    sounds.playSound(name);
-    expect(oscs.length).toBeGreaterThan(0);
-    for (const o of oscs) expect(inKeyOrHarmonic(o.freq), `${name}: ${o.freq.toFixed(1)} Hz`).toBe(true);
-    for (const s of [...oscs, ...sources]) expect(s.stop).toBeLessThanOrEqual(1.6);
-  });
-
-  it('arrivals rise, departures fall, and ending the call resolves low', () => {
+describe('sounds — playback', () => {
+  it('plays the engine-rendered cue', async () => {
+    const { engine, sounds } = await load();
     sounds.playSound('join');
-    const up = melody();
-    expect(up.length).toBeGreaterThanOrEqual(3);
-    expect(up.at(-1)!).toBeGreaterThan(up[0]);
+    expect(played).toHaveLength(1);
+    const expected = engine.renderCue('join', 48000);
+    expect(Array.from(played[0].left)).toEqual(Array.from(expected.left));
+    expect(Array.from(played[0].right)).toEqual(Array.from(expected.right));
+  });
 
-    oscs = [];
-    sounds.playSound('leave');
-    const down = melody();
-    expect(down.at(-1)!).toBeLessThan(down[0]);
+  it('renders each cue once and reuses it', async () => {
+    const { engine, sounds } = await load();
+    for (let i = 0; i < 3; i += 1) { sounds.playSound('join'); vi.advanceTimersByTime(300); }
+    const calls = (engine.renderCue as any).mock.calls.filter((c: unknown[]) => c[0] === 'join');
+    expect(calls).toHaveLength(1);
+    expect(played).toHaveLength(3);
+  });
 
-    oscs = [];
+  it('rotates through subtle variations of frequent cues so repeats never sound robotic', async () => {
+    const { sounds } = await load();
+    for (let i = 0; i < 4; i += 1) { sounds.playSound('message'); vi.advanceTimersByTime(300); }
+    const takes = played.map((p) => Array.from(p.left.slice(0, 4000)).join());
+    expect(new Set(takes.slice(0, 3)).size).toBe(3);
+    expect(takes[3]).toBe(takes[0]);
+  });
+
+  it('collapses a burst of the same cue into one (no stacking)', async () => {
+    const { sounds } = await load();
+    sounds.playSound('message');
+    sounds.playSound('message');
+    vi.advanceTimersByTime(50);
+    sounds.playSound('message');
+    expect(played).toHaveLength(1);
+    sounds.playSound('join'); // a different cue still plays
+    expect(played).toHaveLength(2);
+  });
+
+  it('pre-renders the rest of the set in idle time after the first cue', async () => {
+    const { engine, sounds } = await load();
+    sounds.playSound('toggleOn');
+    await vi.runAllTimersAsync();
+    const names = new Set((engine.renderCue as any).mock.calls.map((c: unknown[]) => c[0]));
+    expect([...names].sort()).toEqual([...engine.SOUND_NAMES].sort());
+  });
+
+  it('keeps the context open while a cue rings, and closes it once idle', async () => {
+    const { sounds } = await load();
     sounds.playSound('callEnd');
-    const end = melody();
-    expect(Math.min(...end)).toBe(end.at(-1));
-    expect(pitchClass(end.at(-1)!).cls).toBe(2); // home note D
-  });
-
-  it('runs every cue through a reverb and a compressor', () => {
-    sounds.playSound('join');
-    sounds.playSound('message');
-    // One shared room per context, not one per cue.
-    expect(made.convolver).toBe(1);
-    expect(made.compressor).toBe(1);
-  });
-
-  it('keeps the context open for the reverb tail, then releases the audio device', () => {
-    sounds.playSound('message');
+    expect(contexts).toHaveLength(1);
     vi.advanceTimersByTime(1800);
     expect(contexts[0].closed).toBe(false);
     vi.advanceTimersByTime(2000);
     expect(contexts[0].closed).toBe(true);
+    // The next cue opens a fresh context.
+    sounds.playSound('join');
+    expect(contexts).toHaveLength(2);
   });
 
-  it('plays nothing when sound effects are off', () => {
+  it('does nothing when sound effects are off', async () => {
+    const { sounds } = await load();
     sounds.setSoundEnabled(false);
     sounds.playSound('join');
     expect(contexts).toHaveLength(0);
+    expect(played).toHaveLength(0);
+    expect(localStorage.getItem('ameet:sfx')).toBe('off');
+  });
+
+  it('ignores unknown cue names', async () => {
+    const { sounds } = await load();
+    sounds.playSound('nope' as any);
+    expect(played).toHaveLength(0);
+  });
+
+  it('plays at the chosen volume, remembered across reloads', async () => {
+    let { sounds } = await load();
+    expect(sounds.getSoundVolume()).toBe(0.8);
+    sounds.setSoundVolume(0.5);
+    sounds.playSound('join');
+    expect(played[0].gain).toBeCloseTo(0.25, 5); // perceptual (squared) taper
+
+    ({ sounds } = await load());
+    expect(sounds.getSoundVolume()).toBe(0.5);
+  });
+
+  it('clamps volume to 0..1', async () => {
+    const { sounds } = await load();
+    expect(sounds.setSoundVolume(3)).toBe(1);
+    expect(sounds.setSoundVolume(-1)).toBe(0);
+  });
+
+  it('toggleSound flips the preference', async () => {
+    const { sounds } = await load();
+    expect(sounds.isSoundEnabled()).toBe(true);
+    expect(sounds.toggleSound()).toBe(false);
+    expect(sounds.toggleSound()).toBe(true);
   });
 });
