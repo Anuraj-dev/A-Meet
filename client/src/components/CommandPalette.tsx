@@ -41,9 +41,17 @@ function PaletteBody({ commands, onClose }: { commands: PaletteCommand[]; onClos
     c.run();
   };
 
+  // Keyboard moves keep the chosen option visible, so Enter never runs a
+  // command scrolled out of sight.
+  const moveTo = (index: number) => {
+    setActive(index);
+    const c = results[index];
+    if (c) document.getElementById(`cmd-${c.id}`)?.scrollIntoView?.({ block: 'nearest' });
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((selected + 1) % Math.max(1, results.length)); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((selected - 1 + results.length) % Math.max(1, results.length)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); moveTo((selected + 1) % Math.max(1, results.length)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); moveTo((selected - 1 + results.length) % Math.max(1, results.length)); }
     else if (e.key === 'Enter') { e.preventDefault(); run(results[selected]); }
   };
 

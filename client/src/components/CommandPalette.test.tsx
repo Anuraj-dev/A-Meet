@@ -37,6 +37,23 @@ describe('CommandPalette', () => {
     expect(run.bg).toHaveBeenCalled();
   });
 
+  it('scrolls the option chosen with the arrow keys into view', () => {
+    const scrolled: Array<string | null> = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this.textContent); });
+    try {
+      setup();
+      const input = screen.getByRole('combobox', { name: /search actions/i });
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(scrolled.at(-1)).toBe('Start a whiteboard');
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      expect(scrolled.at(-1)).toBe('Backgrounds and effects');
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it('runs a clicked command and shows its shortcut', () => {
     const { run } = setup();
     expect(screen.getByText('Ctrl+D')).toBeInTheDocument();
