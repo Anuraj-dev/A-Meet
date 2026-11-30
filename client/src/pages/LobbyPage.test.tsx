@@ -272,7 +272,7 @@ describe('LobbyPage — locked meetings', () => {
 
   it('asks to join, waits, and enters once admitted', async () => {
     mockDeviceSet();
-    knock.state.ack = { ok: true, status: 'waiting' };
+    knock.state.ack = { ok: true, status: 'waiting', requestId: 'req-1' };
     renderLobby();
     await screen.findByText('Cam One');
 
@@ -280,19 +280,19 @@ describe('LobbyPage — locked meetings', () => {
     expect(await screen.findByText(/asking to be let in/i)).toBeInTheDocument();
     expect(navigateMock).not.toHaveBeenCalled();
 
-    knock.fire('knock-result', { admitted: true });
+    knock.fire('knock-result', { admitted: true, roomId: ROOM_ID, requestId: 'req-1' });
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith(`/room/${ROOM_ID}`, expect.anything()));
   });
 
   it('tells the user when they were not let in', async () => {
     mockDeviceSet();
-    knock.state.ack = { ok: true, status: 'waiting' };
+    knock.state.ack = { ok: true, status: 'waiting', requestId: 'req-1' };
     renderLobby();
     await screen.findByText('Cam One');
 
     fireEvent.click(screen.getByRole('button', { name: /Join now/i }));
     await screen.findByText(/asking to be let in/i);
-    knock.fire('knock-result', { admitted: false });
+    knock.fire('knock-result', { admitted: false, roomId: ROOM_ID, requestId: 'req-1' });
 
     expect(await screen.findByText(/denied your request/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ask again/i })).toBeInTheDocument();
@@ -317,7 +317,7 @@ describe('LobbyPage — leaving while asking to join', () => {
 
   it('withdraws a waiting request from the host\'s list on Leave', async () => {
     mockDeviceSet();
-    knock.state.ack = { ok: true, status: 'waiting' };
+    knock.state.ack = { ok: true, status: 'waiting', requestId: 'req-1' };
     renderLobby();
     await screen.findByText('Cam One');
 
@@ -325,8 +325,8 @@ describe('LobbyPage — leaving while asking to join', () => {
     await screen.findByText(/asking to be let in/i);
     fireEvent.click(screen.getByRole('button', { name: /^Leave$/i }));
 
-    expect(knock.socket.emit).toHaveBeenCalledWith('knock-cancel');
-    knock.fire('knock-result', { admitted: true });
+    expect(knock.socket.emit).toHaveBeenCalledWith('knock-cancel', { requestId: 'req-1' });
+    knock.fire('knock-result', { admitted: true, roomId: ROOM_ID, requestId: 'req-1' });
     expect(navigateMock).not.toHaveBeenCalledWith(`/room/${ROOM_ID}`, expect.anything());
   });
 });

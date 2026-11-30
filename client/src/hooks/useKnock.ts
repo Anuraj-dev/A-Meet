@@ -3,6 +3,8 @@ import type { AppSocket } from '../services/socket';
 
 type KnockStatus = 'idle' | 'checking' | 'waiting' | 'denied';
 
+interface Attempt { id: number; roomId: string; requestId?: string }
+
 const CONNECTION_LOST = 'Connection lost. Ask to join again.';
 
 /**
@@ -19,20 +21,24 @@ export function useKnock(socket: AppSocket, roomId: string, onAdmitted: () => vo
   const admittedRef = useRef(onAdmitted);
   useEffect(() => { admittedRef.current = onAdmitted; });
 
-  // Id of the attempt in flight (checking or waiting), or null.
-  const activeAttempt = useRef<number | null>(null);
+  // The attempt in flight (checking or waiting), or null. `requestId` is set
+  // once the server says the request is waiting for the host.
+  const activeAttempt = useRef<Attempt | null>(null);
   const attemptCounter = useRef(0);
 
-  /** Ends the current attempt; returns true if one was in flight. */
+  /** Ends the current attempt; returns it if one was in flight. */
   const endAttempt = useCallback(() => {
-    const wasActive = activeAttempt.current !== null;
+    const ended = activeAttempt.current;
     activeAttempt.current = null;
-    return wasActive;
+    return ended;
   }, []);
 
   useEffect(() => {
-    const onResult = ({ admitted }: { admitted: boolean }) => {
-      if (!endAttempt()) return;
+    // Only the host's answer to this very request (room and request id) counts.
+    const onResult = ({ admitted, roomId: forRoom, requestId }: { admitted: boolean; roomId: string; requestId: string }) => {
+      const current = activeAttempt.current;
+      if (!current?.requestId || current.requestId !== requestId || current.roomId !== forRoom) return;
+      endAttempt();
       if (admitted) { setStatus('idle'); admittedRef.current(); return; }
       setStatus('denied');
       socket.disconnect();
@@ -52,18 +58,25 @@ export function useKnock(socket: AppSocket, roomId: string, onAdmitted: () => vo
     };
   }, [socket, endAttempt]);
 
+  /** Tell the server to drop the request, naming it once it has an id. */
+  const sendCancel = useCallback((attempt: Attempt | null) => {
+    if (attempt?.requestId) socket.emit('knock-cancel', { requestId: attempt.requestId });
+    else socket.emit('knock-cancel');
+  }, [socket]);
+
   /** Abandon any request in flight (leaving the lobby) without disconnecting. */
   const withdraw = useCallback(() => {
-    if (endAttempt()) socket.emit('knock-cancel');
+    const ended = endAttempt();
+    if (ended) sendCancel(ended);
     setStatus('idle');
-  }, [socket, endAttempt]);
+  }, [endAttempt, sendCancel]);
 
   // Leaving the lobby or switching rooms withdraws any request in flight.
   useEffect(() => withdraw, [withdraw, roomId]);
 
   const askToJoin = useCallback(() => new Promise<void>((resolve) => {
     attemptCounter.current += 1;
-    const attempt = attemptCounter.current;
+    const attempt: Attempt = { id: attemptCounter.current, roomId };
     activeAttempt.current = attempt;
     setError('');
     setStatus('checking');
@@ -72,7 +85,11 @@ export function useKnock(socket: AppSocket, roomId: string, onAdmitted: () => vo
       if (activeAttempt.current !== attempt) return resolve();
       if (err || !response) { endAttempt(); setStatus('idle'); admittedRef.current(); return resolve(); }
       if ('error' in response && response.error) { endAttempt(); setStatus('idle'); setError(response.error); return resolve(); }
-      if ('status' in response && response.status === 'waiting') { setStatus('waiting'); return resolve(); }
+      if ('status' in response && response.status === 'waiting') {
+        attempt.requestId = response.requestId;
+        setStatus('waiting');
+        return resolve();
+      }
       endAttempt();
       setStatus('idle');
       admittedRef.current();
@@ -81,11 +98,10 @@ export function useKnock(socket: AppSocket, roomId: string, onAdmitted: () => vo
   }), [socket, roomId, endAttempt]);
 
   const cancel = useCallback(() => {
-    endAttempt();
-    socket.emit('knock-cancel');
+    sendCancel(endAttempt());
     socket.disconnect();
     setStatus('idle');
-  }, [socket, endAttempt]);
+  }, [socket, endAttempt, sendCancel]);
 
   return { status, error, askToJoin, cancel, withdraw };
 }
