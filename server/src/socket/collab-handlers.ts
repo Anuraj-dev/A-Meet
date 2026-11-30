@@ -6,6 +6,7 @@ import { getRoomSockets, getUserRoom } from './room-manager.js';
 import { socketRateLimiter } from './rate-limit.js';
 import { clearSummary } from './summary-handlers.js';
 import { clearAccess } from '../rooms/room-access.js';
+import { clearAttendance } from '../rooms/attendance.js';
 import {
   clearPolls, closePoll, createPoll, listPolls, pollForUser, votePoll, type Poll,
 } from './poll-manager.js';
@@ -77,6 +78,7 @@ export function clearCollabState(roomId: string) {
   recorders.delete(roomId);
   clearSummary(roomId);
   clearAccess(roomId);
+  clearAttendance(roomId);
 }
 
 export function registerCollabHandlers(io: IoLike, socket: Socket) {

@@ -10,6 +10,7 @@ import {
   ContentCopy as ContentCopyIcon,
   Keyboard as KeyboardIcon,
   MeetingRoom as BreakoutIcon,
+  FactCheck as AttendanceIcon,
   BlurOn as BlurIcon,
   Lock as LockIcon,
   LockOpen as LockOpenIcon,
@@ -44,6 +45,7 @@ import {
 import KnockRequests from '../components/KnockRequests';
 import BreakoutDialog from '../components/BreakoutDialog';
 import { useBreakouts } from '../hooks/useBreakouts';
+import { downloadAttendance } from '../utils/attendance-csv';
 import ActivitiesPanel from '../components/ActivitiesPanel';
 import { useWhiteboard } from '../hooks/useWhiteboard';
 import WhiteboardBoard from '../components/WhiteboardBoard';
@@ -828,7 +830,25 @@ export default function RoomPage() {
     setWbHidden((h) => !h);
   };
 
+  const handleDownloadAttendance = () => {
+    socket.timeout(8000).emit('attendance-report', {}, (err, response) => {
+      if (err || !response) { pushNote({ kind: 'event', variant: 'info', text: "Couldn't reach the server — try again" }); return; }
+      if ('error' in response && response.error) { pushNote({ kind: 'event', variant: 'info', text: response.error }); return; }
+      if ('rows' in response) {
+        downloadAttendance(response.rows, roomId);
+        pushNote({ kind: 'event', variant: 'info', text: 'Attendance downloaded' });
+      }
+    });
+  };
+
   const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
+    ...(isHost ? [{
+      key: 'attendance',
+      label: 'Download attendance',
+      secondary: 'CSV: who joined and for how long',
+      icon: <AttendanceIcon fontSize="small" />,
+      onClick: handleDownloadAttendance,
+    }] : []),
     ...(isHost ? [{
       key: 'breakouts',
       label: 'Breakout rooms',

@@ -7,6 +7,7 @@ import {
 } from './access-handlers.js';
 import { canEnter, isLocked } from '../rooms/room-access.js';
 import { emitBreakoutSnapshot, refreshBreakoutOverview, registerBreakoutHandlers } from './breakout-handlers.js';
+import { recordJoin, recordLeave } from '../rooms/attendance.js';
 import {
   cancelCollabExpiry, emitCollabSnapshot, handleCollabSocketLeft, registerCollabHandlers, scheduleCollabExpiry,
 } from './collab-handlers.js';
@@ -98,6 +99,7 @@ export function registerHandlers(io: Server) {
       const alreadyPresent = isUserInRoom(roomId, socket.user.id);
       socket.join(roomId);
       addUser(roomId, socket.id, socket.user);
+      recordJoin(roomId, socket.user);
       cancelTranscriptExpiry(roomId);
       cancelCollabExpiry(roomId);
 
@@ -144,6 +146,7 @@ export function registerHandlers(io: Server) {
       logger.info({ event: 'room.left', roomId, socketId: socket.id, userId: user?.id }, 'user left room');
       if (!isUserInRoom(roomId, user.id)) {
         socket.to(roomId).emit('user-left', user);
+        recordLeave(roomId, user.id);
       }
       void stopContributor(socket.id);
       if (getRoomUsers(roomId).length === 0) { scheduleTranscriptExpiry(roomId); scheduleCollabExpiry(roomId); }
@@ -291,6 +294,7 @@ export function registerHandlers(io: Server) {
         pendingLeaves.delete(key);
         if (!isUserInRoom(roomId, user.id)) {
           io.to(roomId).emit('user-left', user);
+          recordLeave(roomId, user.id);
         }
         if (getRoomUsers(roomId).length === 0) { scheduleTranscriptExpiry(roomId); scheduleCollabExpiry(roomId); }
       }, LEAVE_GRACE_MS));

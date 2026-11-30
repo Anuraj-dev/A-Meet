@@ -126,3 +126,21 @@ describe('unlocking', () => {
     expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true }]);
   });
 });
+
+describe('attendance report', () => {
+  it('the admin gets every attendee with time spent; others are refused', async () => {
+    const { recordJoin, clearAttendance } = await import('../src/rooms/attendance.js');
+    recordJoin(ROOM, { id: 'u-host', name: 'Hana', email: 'h@x.io' }, Date.now() - 60_000);
+    try {
+      const ack = await call(hostSock, 'attendance-report', {});
+      expect(ack.ok).toBe(true);
+      expect(ack.rows[0]).toMatchObject({ name: 'Hana', email: 'h@x.io', present: true });
+      expect(ack.rows[0].totalMs).toBeGreaterThanOrEqual(60_000);
+
+      addUser(ROOM, 's-guest', guest);
+      expect((await call(guestSock, 'attendance-report', {})).error).toMatch(/admin/i);
+    } finally {
+      clearAttendance(ROOM);
+    }
+  });
+});

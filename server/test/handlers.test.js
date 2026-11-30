@@ -60,6 +60,7 @@ vi.mock('../src/socket/breakout-handlers.js', () => ({
   emitBreakoutSnapshot: vi.fn(async () => {}),
   refreshBreakoutOverview: vi.fn(),
 }));
+vi.mock('../src/rooms/attendance.js', () => ({ recordJoin: vi.fn(), recordLeave: vi.fn() }));
 vi.mock('../src/config/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
 }));
@@ -72,6 +73,7 @@ import {
   registerAccessHandlers, emitAccessSnapshot, mayJoinRoom, handleAccessDisconnect,
 } from '../src/socket/access-handlers.js';
 import { isLocked, canEnter } from '../src/rooms/room-access.js';
+import { recordJoin, recordLeave } from '../src/rooms/attendance.js';
 import {
   registerBreakoutHandlers, emitBreakoutSnapshot, refreshBreakoutOverview,
 } from '../src/socket/breakout-handlers.js';
@@ -214,6 +216,7 @@ describe('join-room', () => {
     expect(emitCollabSnapshot).toHaveBeenCalledWith(socket, ROOM);
     expect(emitSummarySnapshot).toHaveBeenCalledWith(socket, ROOM);
     expect(emitBreakoutSnapshot).toHaveBeenCalledWith(socket, ROOM);
+    expect(recordJoin).toHaveBeenCalledWith(ROOM, USER);
     expect(refreshBreakoutOverview).toHaveBeenCalledWith(expect.anything(), ROOM);
     expect(socketEmits).toContainEqual({ event: 'meeting-clock', payload: { startedAt: 1234 } });
     expect(cancelCollabExpiry).toHaveBeenCalledWith(ROOM);
@@ -253,6 +256,17 @@ describe('join-room', () => {
     expect(scheduleCollabExpiry).toHaveBeenCalledWith(ROOM);
     expect(handleCollabSocketLeft).toHaveBeenCalledWith(expect.anything(), ROOM, 'sock-1');
     expect(refreshBreakoutOverview).toHaveBeenCalledWith(expect.anything(), ROOM);
+    expect(recordLeave).toHaveBeenCalledWith(ROOM, USER.id);
+  });
+
+  it('records the leave for attendance only once the grace window expires', () => {
+    const { handlers } = setup();
+    removeUser.mockReturnValue({ roomId: ROOM, user: USER });
+    isUserInRoom.mockReturnValue(false);
+    handlers['disconnect']();
+    expect(recordLeave).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(4000);
+    expect(recordLeave).toHaveBeenCalledWith(ROOM, USER.id);
   });
 
   it('emits user-joined to peers (tagged with the socketId) when the user was not already present', () => {

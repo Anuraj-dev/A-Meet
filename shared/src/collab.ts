@@ -66,7 +66,7 @@ export interface CollabServerToClientEvents extends WbServerToClientEvents, Reco
   'qa-removed': (payload: { id: string }) => void;
 }
 
-export interface CollabClientToServerEvents extends WbClientToServerEvents, RecordingClientToServerEvents, SummaryClientToServerEvents, AccessClientToServerEvents, BreakoutClientToServerEvents {
+export interface CollabClientToServerEvents extends WbClientToServerEvents, RecordingClientToServerEvents, SummaryClientToServerEvents, AccessClientToServerEvents, BreakoutClientToServerEvents, AttendanceClientToServerEvents {
   'poll-create': (payload: PollCreatePayload, callback: (response: PollAck) => void) => void;
   'poll-vote': (payload: { pollId: string; optionId: string }, callback: (response: PollAck) => void) => void;
   'poll-close': (payload: { pollId: string }, callback: (response: PollAck) => void) => void;
@@ -201,3 +201,12 @@ export interface BreakoutClientToServerEvents {
   'breakout-close': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true }>) => void) => void;
 }
 export const BREAKOUT_LIMITS = { maxRooms: 20, messageMax: 500 } as const;
+
+// ---- Attendance -------------------------------------------------------------
+export interface AttendanceRowDto {
+  id: string; name: string; email: string;
+  firstJoinedAt: number; lastLeftAt: number | null; totalMs: number; visits: number; present: boolean;
+}
+export interface AttendanceClientToServerEvents {
+  'attendance-report': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true; rows: AttendanceRowDto[] }>) => void) => void;
+}

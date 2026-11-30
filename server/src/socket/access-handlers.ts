@@ -8,6 +8,7 @@ import {
   addKnock, admit, canEnter, findKnock, isLocked, listKnocks, removeKnock, setLocked,
 } from '../rooms/room-access.js';
 import type { AuthUser } from '../types.js';
+import { attendanceReport } from '../rooms/attendance.js';
 
 // Meeting lock + knock-to-join ("ask to join"), Meet-style. Enforced at
 // join-room and at the SFU entry point (mayJoinRoom), so skipping the lobby
@@ -93,6 +94,13 @@ export function registerAccessHandlers(io: IoLike, socket: Socket) {
     await notifyAdmins(io, roomId);
     logger.info({ event: 'room.knock', roomId, userId: socket.user.id }, 'asked to join a locked meeting');
     return ack({ ok: true, status: 'waiting' });
+  });
+
+  on('attendance-report', async (_payload, ack) => {
+    const roomId = getUserRoom(socket.id);
+    if (!roomId) return ack({ error: 'Join the meeting first' });
+    if (!isRoomAdmin(await loadRoom(roomId), socket.user.id)) return ack({ error: 'Only the meeting admin can download attendance' });
+    return ack({ ok: true, rows: attendanceReport(roomId) });
   });
 
   socket.on('knock-cancel', () => handleAccessDisconnect(io, socket.id));
