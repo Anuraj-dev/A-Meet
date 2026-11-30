@@ -62,6 +62,37 @@ describe('transcript manager', () => {
     expect(getTranscriptSnapshot(roomId).entries).toEqual([revised]);
   });
 
+  it('advances a revision counter on every append and correction, not on retries', () => {
+    startTranscript(roomId, user, 1000);
+    const r0 = getTranscriptSnapshot(roomId).revision;
+    const { entry } = appendTranscriptSegment(roomId, user, { clientSegmentId: 'segment-1', text: 'Helo', provisional: true }, 1100);
+    const r1 = getTranscriptSnapshot(roomId).revision;
+    expect(r1).toBeGreaterThan(r0);
+
+    appendTranscriptSegment(roomId, user, { clientSegmentId: 'segment-1', text: 'Helo' }, 1150);
+    expect(getTranscriptSnapshot(roomId).revision).toBe(r1);
+
+    reviseTranscriptSegment(roomId, entry.id, 'Hello', {}, 1200);
+    const r2 = getTranscriptSnapshot(roomId).revision;
+    expect(r2).toBeGreaterThan(r1);
+    expect(getTranscriptSnapshot(roomId).entries).toHaveLength(1);
+
+    reviseTranscriptSegment(roomId, 'missing', 'Nope', {}, 1300);
+    expect(getTranscriptSnapshot(roomId).revision).toBe(r2);
+  });
+
+  it('keeps advancing the revision once the rolling entry cap is reached', () => {
+    startTranscript(roomId, user, 1000);
+    for (let i = 0; i < 5000; i += 1) {
+      appendTranscriptSegment(roomId, user, { clientSegmentId: `s-${i}`, text: `line ${i}` }, 1000 + i);
+    }
+    const atCap = getTranscriptSnapshot(roomId);
+    appendTranscriptSegment(roomId, user, { clientSegmentId: 's-extra', text: 'one more' }, 9000);
+    const after = getTranscriptSnapshot(roomId);
+    expect(after.entries).toHaveLength(atCap.entries.length);
+    expect(after.revision).toBeGreaterThan(atCap.revision);
+  });
+
   it('preserves entries when the host stops transcription', () => {
     startTranscript(roomId, user, 1000);
     appendTranscriptSegment(roomId, user, { clientSegmentId: 'segment-1', text: 'Keep this' }, 1100);

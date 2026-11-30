@@ -45,6 +45,8 @@ export interface TranscriptEntry {
 export interface TranscriptSnapshot extends TranscriptState {
   entries: TranscriptEntry[];
   configured: boolean;
+  /** Advances on every new line and correction (compare with MeetingSummaryDto.transcriptRevision). */
+  revision?: number;
 }
 export interface TranscriptContributorState {
   status: 'connecting' | 'listening' | 'error';

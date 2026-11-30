@@ -35,7 +35,7 @@ beforeEach(() => {
   setSummaryClientForTests({ chat: { completions: { create: vi.fn() } } });
   vi.mocked(Room.findOne).mockReturnValue({ select: () => ({ lean: async () => ({ title: 'Weekly' }) }) });
   vi.mocked(isRoomAdmin).mockImplementation((_r, uid) => uid === 'u-host');
-  vi.mocked(getTranscriptSnapshot).mockReturnValue({ entries: [entry('a'), entry('b')] });
+  vi.mocked(getTranscriptSnapshot).mockReturnValue({ entries: [entry('a'), entry('b')], revision: 2 });
   vi.mocked(summarizeMeeting).mockResolvedValue(notes);
   io = makeIo();
   hostSock = makeSocket(host, 's-host');
@@ -51,7 +51,7 @@ describe('transcript-summarize', () => {
   it('the admin generates notes; the whole room receives them', async () => {
     const ack = await call(hostSock);
     expect(ack.ok).toBe(true);
-    expect(ack.summary).toMatchObject({ summary: 'We met.', entryCount: 2, generatedBy: 'Hana' });
+    expect(ack.summary).toMatchObject({ summary: 'We met.', entryCount: 2, transcriptRevision: 2, generatedBy: 'Hana' });
     expect(summarizeMeeting).toHaveBeenCalledWith({ entries: [entry('a'), entry('b')], title: 'Weekly' }, expect.anything());
     expect(io.emits).toContainEqual(expect.objectContaining({ target: ROOM, event: 'transcript-summary' }));
   });
@@ -70,9 +70,41 @@ describe('transcript-summarize', () => {
     await call(hostSock);
     await call(hostSock);
     expect(summarizeMeeting).toHaveBeenCalledTimes(1);
-    vi.mocked(getTranscriptSnapshot).mockReturnValue({ entries: [entry('a'), entry('b'), entry('c')] });
+    vi.mocked(getTranscriptSnapshot).mockReturnValue({ entries: [entry('a'), entry('b'), entry('c')], revision: 3 });
     await call(hostSock);
     expect(summarizeMeeting).toHaveBeenCalledTimes(2);
+  });
+
+  it('regenerates after a correction even though the entry count is unchanged', async () => {
+    await call(hostSock);
+    vi.mocked(getTranscriptSnapshot).mockReturnValue({ entries: [entry('a'), entry('B (corrected)')], revision: 3 });
+    const ack = await call(hostSock);
+    expect(summarizeMeeting).toHaveBeenCalledTimes(2);
+    expect(ack.summary).toMatchObject({ entryCount: 2, transcriptRevision: 3 });
+  });
+
+  it('regenerates when new speech arrives at the rolling cap (count stays flat)', async () => {
+    await call(hostSock);
+    vi.mocked(getTranscriptSnapshot).mockReturnValue({ entries: [entry('b'), entry('c')], revision: 4 });
+    await call(hostSock);
+    expect(summarizeMeeting).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not hand back an in-flight generation for an older revision', async () => {
+    let releaseOld;
+    vi.mocked(summarizeMeeting)
+      .mockReturnValueOnce(new Promise((r) => { releaseOld = () => r({ ...notes, summary: 'old' }); }))
+      .mockResolvedValueOnce({ ...notes, summary: 'new' });
+    const first = call(hostSock);
+    await vi.waitFor(() => expect(summarizeMeeting).toHaveBeenCalledTimes(1));
+    vi.mocked(getTranscriptSnapshot).mockReturnValue({ entries: [entry('a'), entry('b2')], revision: 3 });
+    const second = await call(hostSock);
+    expect(second.summary).toMatchObject({ summary: 'new', transcriptRevision: 3 });
+    releaseOld();
+    await first;
+    // The stale result must not replace the newer cached notes.
+    emitSummarySnapshot(guestSock, ROOM);
+    expect(guestSock.emit).toHaveBeenLastCalledWith('transcript-summary', expect.objectContaining({ summary: 'new' }));
   });
 
   it('concurrent requests share one model call', async () => {

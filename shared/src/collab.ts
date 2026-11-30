@@ -151,6 +151,11 @@ export interface MeetingSummaryDto {
   generatedAt: number;
   /** Transcript entries covered — lets clients show "N new lines since". */
   entryCount: number;
+  /**
+   * Transcript revision the notes were made from (always set by the server). Advances on every new line
+   * and every correction, so it changes even when the entry count does not.
+   */
+  transcriptRevision?: number;
   generatedBy: string;
 }
 

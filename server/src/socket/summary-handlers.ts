@@ -11,7 +11,7 @@ import { socketRateLimiter } from './rate-limit.js';
 import { summarizeMeeting } from '../transcription/meeting-summarizer.js';
 
 // AI meeting notes over the shared transcript. Admin-triggered (model calls
-// cost money), cached until the transcript grows, de-duplicated while a
+// cost money), cached until the transcript changes, de-duplicated while a
 // generation is in flight, and broadcast so everyone gets the same notes.
 
 type Client = Parameters<typeof summarizeMeeting>[1]['client'];
@@ -31,7 +31,8 @@ function getClient(): Client | null {
 export function setSummaryClientForTests(next: Client | null) { client = next; }
 
 const summaries = new Map<string, MeetingSummaryDto>();
-const inFlight = new Map<string, Promise<MeetingSummaryDto>>();
+// Keyed by room; reused only by requests for the same transcript revision.
+const inFlight = new Map<string, { revision: number; promise: Promise<MeetingSummaryDto> }>();
 
 export function clearSummary(roomId: string) {
   summaries.delete(roomId);
@@ -57,26 +58,40 @@ export function registerSummaryHandlers(io: IoLike, socket: Socket) {
       .catch(() => null);
     if (!isRoomAdmin(room, socket.user.id)) return ack({ error: 'Only the meeting admin can generate AI notes' });
 
-    const entries = getTranscriptSnapshot(roomId).entries ?? [];
+    const snapshot = getTranscriptSnapshot(roomId);
+    const entries = snapshot.entries ?? [];
+    const revision = snapshot.revision ?? entries.length;
     if (!entries.length) return ack({ error: 'Start the shared transcript first — notes are made from it' });
 
+    // Keyed by transcript revision, not entry count: a correction keeps the
+    // count, and so does new speech once the transcript hits its rolling cap.
     const cached = summaries.get(roomId);
-    if (cached && cached.entryCount === entries.length) return ack({ ok: true, summary: cached });
+    if (cached && cached.transcriptRevision === revision) return ack({ ok: true, summary: cached });
 
-    let pending = inFlight.get(roomId);
+    const running = inFlight.get(roomId);
+    let pending = running?.revision === revision ? running.promise : undefined;
     if (!pending) {
-      pending = summarizeMeeting({ entries, title: room?.title || null }, { client: ai, model: env.transcription.summaryModel })
+      const job = summarizeMeeting({ entries, title: room?.title || null }, { client: ai, model: env.transcription.summaryModel })
         .then((parsed) => {
           const dto: MeetingSummaryDto = {
-            ...parsed, generatedAt: Date.now(), entryCount: entries.length, generatedBy: socket.user.name,
+            ...parsed,
+            generatedAt: Date.now(),
+            entryCount: entries.length,
+            transcriptRevision: revision,
+            generatedBy: socket.user.name,
           };
-          summaries.set(roomId, dto);
-          io.to(roomId).emit('transcript-summary', dto);
-          logger.info({ event: 'summary.generated', roomId, entries: entries.length }, 'meeting notes generated');
+          // A slower generation for an older revision must not replace newer notes.
+          const current = summaries.get(roomId);
+          if (!current || (current.transcriptRevision ?? -1) <= revision) {
+            summaries.set(roomId, dto);
+            io.to(roomId).emit('transcript-summary', dto);
+          }
+          logger.info({ event: 'summary.generated', roomId, entries: entries.length, revision }, 'meeting notes generated');
           return dto;
         })
-        .finally(() => inFlight.delete(roomId));
-      inFlight.set(roomId, pending);
+        .finally(() => { if (inFlight.get(roomId)?.promise === job) inFlight.delete(roomId); });
+      inFlight.set(roomId, { revision, promise: job });
+      pending = job;
     }
     try {
       return ack({ ok: true, summary: await pending });
