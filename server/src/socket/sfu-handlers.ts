@@ -322,6 +322,23 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
     }
   });
 
+  // 6b) Pause one of your own consumers (data saver: stop receiving video).
+  on('sfu-pause-consumer', 'signaling', async (payload = {}, callback) => {
+    try {
+      const { error, value } = validateSfuPayload<{ consumerId: string }>(
+        sfuSchemas['sfu-pause-consumer'], payload,
+      );
+      if (error) throw new Error(error);
+      const peer = getPeer(socketRoom.get(socket.id), socket.id);
+      const consumer = peer?.consumers.get(value.consumerId);
+      if (!consumer) throw new Error('consumer not found');
+      await consumer.pause();
+      callback({ paused: true });
+    } catch (err: any) {
+      callback({ error: err.message });
+    }
+  });
+
   // 7) A newcomer asks for producers already present so it can consume them.
   on('sfu-get-producers', 'signaling', (payload, callback) => {
     const { error } = validateSfuPayload(sfuSchemas['sfu-get-producers'], payload);

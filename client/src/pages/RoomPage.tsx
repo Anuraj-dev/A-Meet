@@ -9,6 +9,8 @@ import type { TypographyProps } from '@mui/material';
 import {
   ContentCopy as ContentCopyIcon,
   Keyboard as KeyboardIcon,
+  VideocamOff as NoIncomingVideoIcon,
+  PersonOff as HideSelfIcon,
   MeetingRoom as BreakoutIcon,
   FactCheck as AttendanceIcon,
   BlurOn as BlurIcon,
@@ -38,6 +40,7 @@ import { useCollab } from '../hooks/useCollab';
 import { formatDuration, useTalkTime } from '../hooks/useTalkTime';
 import { useRecorder } from '../hooks/useRecorder';
 import { useHandQueue } from '../hooks/useHandQueue';
+import { useAutoLowerHand } from '../hooks/useAutoLowerHand';
 import BackgroundPicker from '../components/BackgroundPicker';
 import {
   BACKGROUND_PREF_KEY, LEGACY_BLUR_KEY, parseBackgroundChoice, type BackgroundChoice,
@@ -362,8 +365,14 @@ export default function RoomPage() {
     micGain, setMicGain,
     handRaised, toggleHand,
     activeSpeaker, socketConnected, mediaRecovery, retryMedia, permissionDenied, rtcStats,
-    setVideoEffect, getConnectionStats,
+    setVideoEffect, getConnectionStats, receiveVideo, setReceiveVideo,
   } = useMediasoup(roomId, devices);
+  // Hide your own tile from your view (others still see you).
+  const [hideSelf, setHideSelf] = useState(() => { try { return localStorage.getItem('ameet:hide-self') === '1'; } catch { return false; } });
+  const toggleHideSelf = () => setHideSelf((v) => {
+    try { localStorage.setItem('ameet:hide-self', v ? '0' : '1'); } catch { /* session only */ }
+    return !v;
+  });
   const connection = useConnectionQuality(getConnectionStats, {
     onPoor: () => pushNote({ kind: 'event', variant: 'info', text: 'Your connection is unstable — try turning off your camera', duration: 8000 }),
   });
@@ -814,6 +823,11 @@ export default function RoomPage() {
   const handleToggleAudio = () => { playSound(localAudioOn ? 'toggleOff' : 'toggleOn'); toggleAudio(); };
   const handleToggleVideo = () => { playSound(localVideoOn ? 'toggleOff' : 'toggleOn'); toggleVideo(); };
   const handleToggleHand = () => { if (!handRaised) playSound('raiseHand'); toggleHand(); };
+  useAutoLowerHand({
+    handRaised,
+    speaking: activeSpeaker === selfId && localAudioOn,
+    lower: () => { toggleHand(); pushNote({ kind: 'event', variant: 'info', text: 'Your hand was lowered because you started speaking' }); },
+  });
   const handleToggleShare = () => {
     if (isScreenSharing) { playSound('shareStop'); stopScreenShare(); }
     else { playSound('shareStart'); shareScreen(); }
@@ -865,6 +879,19 @@ export default function RoomPage() {
   };
 
   const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
+    {
+      key: 'data-saver',
+      label: receiveVideo ? 'Turn off incoming video' : 'Turn on incoming video',
+      secondary: receiveVideo ? 'Saves data on slow connections' : 'Audio and presentations only',
+      icon: <NoIncomingVideoIcon fontSize="small" color={receiveVideo ? undefined : 'primary'} />,
+      onClick: () => { void setReceiveVideo(!receiveVideo); },
+    },
+    {
+      key: 'hide-self',
+      label: hideSelf ? 'Show self view' : 'Hide self view',
+      icon: <HideSelfIcon fontSize="small" color={hideSelf ? 'primary' : undefined} />,
+      onClick: toggleHideSelf,
+    },
     ...(isHost ? [{
       key: 'attendance',
       label: 'Download attendance',
@@ -952,7 +979,7 @@ export default function RoomPage() {
           muted: true,
           name: ps?.name ?? 'Participant',
           avatar: ps?.avatar,
-          videoOn: ps ? ps.video : stream.getVideoTracks().length > 0,
+          videoOn: receiveVideo && (ps ? ps.video : stream.getVideoTracks().length > 0),
           audioOn: ps ? ps.audio : true,
         connectionState: peerConnectionStates[peerId],
           handRaised: ps?.handRaised ?? false,
@@ -969,7 +996,9 @@ export default function RoomPage() {
         };
       }),
     ];
-    const present = all.filter((tile): tile is CameraTile => tile !== null);
+    const present = all
+      .filter((tile): tile is CameraTile => tile !== null)
+      .filter((tile) => !(hideSelf && tile.key === 'local' && remoteEntries.length > 0));
     // Raised-hand participants pin to the top of the sidebar/grid (stable sort).
     return present.sort((a, b) => (b.handRaised ? 1 : 0) - (a.handRaised ? 1 : 0));
   }
@@ -1273,7 +1302,7 @@ export default function RoomPage() {
           muted
           name={ps?.name ?? 'Participant'}
           avatar={ps?.avatar}
-          videoOn={ps ? ps.video : stream.getVideoTracks().length > 0}
+          videoOn={receiveVideo && (ps ? ps.video : stream.getVideoTracks().length > 0)}
           audioOn={ps ? ps.audio : true}
           connectionState={peerConnectionStates[peerId]}
           handRaised={ps?.handRaised ?? false}
@@ -1284,7 +1313,7 @@ export default function RoomPage() {
           peerVolume={peerVolumes[peerId] ?? 1}
           onPeerVolumeChange={(v) => handlePeerVolumeChange(peerId, ps?.name ?? 'Participant', v)}
         />
-        {localStream && (
+        {localStream && !hideSelf && (
           <Box
             sx={{
               position: 'absolute',

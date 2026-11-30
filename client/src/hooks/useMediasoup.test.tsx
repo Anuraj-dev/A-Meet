@@ -46,6 +46,8 @@ const H = vi.hoisted(() => {
       id, producerId, kind,
       track: { kind, id: `track-${id}`, stop: vi.fn() },
       close: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
       getStats: vi.fn(async () => new Map()),
     };
   }
@@ -775,6 +777,33 @@ describe('useMediasoup', () => {
     await waitForSetup();
     const reports = await result.current.getConnectionStats();
     expect(reports.map((r: any) => [...r.keys()][0]).sort()).toEqual(['recv-stat', 'send-stat']);
+  });
+
+  describe('data saver (stop incoming video)', () => {
+    it('pauses camera video consumers, keeps audio, and resumes on demand', async () => {
+      const { result } = mount();
+      await waitForSetup();
+      await consumePeer(result, { producerId: 'p-vid', socketId: 'peer-1', kind: 'video' });
+      await consumePeer(result, { producerId: 'p-aud', socketId: 'peer-1', kind: 'audio' });
+      H.request.mockClear();
+
+      await act(async () => { await result.current.setReceiveVideo(false); });
+      expect(result.current.receiveVideo).toBe(false);
+      expect(H.request).toHaveBeenCalledWith('sfu-pause-consumer', { consumerId: 'consumer-p-vid' });
+      expect(H.request).not.toHaveBeenCalledWith('sfu-pause-consumer', { consumerId: 'consumer-p-aud' });
+
+      await act(async () => { await result.current.setReceiveVideo(true); });
+      expect(H.request).toHaveBeenCalledWith('sfu-resume-consumer', { consumerId: 'consumer-p-vid' });
+    });
+
+    it('leaves new camera video paused while data saver is on', async () => {
+      const { result } = mount();
+      await waitForSetup();
+      await act(async () => { await result.current.setReceiveVideo(false); });
+      H.request.mockClear();
+      await consumePeer(result, { producerId: 'p-late', socketId: 'peer-2', kind: 'video' });
+      expect(H.request).not.toHaveBeenCalledWith('sfu-resume-consumer', { consumerId: 'consumer-p-late' });
+    });
   });
 });
 

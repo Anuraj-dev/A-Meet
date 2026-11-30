@@ -384,3 +384,32 @@ describe('SFU get-producers schema validation', () => {
     expect(cb).toHaveBeenCalledWith([{ producerId: 'p1' }]);
   });
 });
+
+describe('sfu-pause-consumer (data saver)', () => {
+  it('pauses one of the caller\'s own consumers', async () => {
+    const { handlers } = setup();
+    const room = makeRoom();
+    await joinRoom(handlers, room);
+    const consumer = { pause: vi.fn().mockResolvedValue(undefined) };
+    getPeer.mockReturnValue({ consumers: new Map([['c1', consumer]]) });
+    const cb = vi.fn();
+
+    await handlers['sfu-pause-consumer']({ consumerId: 'c1' }, cb);
+
+    expect(consumer.pause).toHaveBeenCalled();
+    expect(cb).toHaveBeenCalledWith({ paused: true });
+  });
+
+  it('errors for a consumer the caller does not own and validates the payload', async () => {
+    const { handlers } = setup();
+    await joinRoom(handlers, makeRoom());
+    getPeer.mockReturnValue({ consumers: new Map() });
+    const cb = vi.fn();
+    await handlers['sfu-pause-consumer']({ consumerId: 'someone-elses' }, cb);
+    expect(cb).toHaveBeenCalledWith({ error: 'consumer not found' });
+
+    const bad = vi.fn();
+    await handlers['sfu-pause-consumer']({ consumerId: 42 }, bad);
+    expect(bad).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }));
+  });
+});

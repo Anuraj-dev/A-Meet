@@ -94,6 +94,10 @@ export interface SfuRequestMap {
     payload: { consumerId: string };
     response: { resumed: true };
   };
+  'sfu-pause-consumer': {
+    payload: { consumerId: string };
+    response: { paused: true };
+  };
   'sfu-get-producers': {
     payload: Record<string, never>;
     response: SfuProducerDescriptor[];

@@ -165,6 +165,10 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
   const localStreamRef = useRef<MediaStream | null>(null);
   const producersRef = useRef(new Map<MediaKind, Producer>());
   const consumersRef = useRef(new Map<string, ConsumerEntry>());
+  // Data saver: when false, camera video consumers stay paused (audio and
+  // screen shares keep flowing).
+  const receiveVideoRef = useRef(true);
+  const [receiveVideo, setReceiveVideoState] = useState(true);
   const peerStreamsRef = useRef(new Map<string, MediaStream>());
   const screenStreamsRef = useRef(new Map<string, MediaStream>());
   const producerInfoRef = useRef(new Map<string, ProducerInfo>());
@@ -550,7 +554,8 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
           setRemoteStreams((prev) => ({ ...prev, [socketId]: new MediaStream(stream.getTracks()) }));
         }
 
-        await request('sfu-resume-consumer', { consumerId: consumer.id });
+        const holdForDataSaver = params.kind === 'video' && source !== 'screen' && !receiveVideoRef.current;
+        if (!holdForDataSaver) await request('sfu-resume-consumer', { consumerId: consumer.id });
         logSfuStage('consumer-resumed', { producerId, socketId, consumerId: consumer.id, kind: params.kind, source });
 
         if (source !== 'screen') {
@@ -1139,6 +1144,18 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
     return () => clearInterval(id);
   }, []);
 
+  const setReceiveVideo = useCallback(async (on: boolean) => {
+    receiveVideoRef.current = on;
+    setReceiveVideoState(on);
+    for (const [consumerId, entry] of consumersRef.current) {
+      if (entry.kind !== 'video' || entry.source === 'screen') continue;
+      try {
+        if (on) { entry.consumer.resume(); await request('sfu-resume-consumer', { consumerId }); }
+        else { entry.consumer.pause(); await request('sfu-pause-consumer', { consumerId }); }
+      } catch { /* consumer closed meanwhile */ }
+    }
+  }, []);
+
   // Transport stats for the user-visible connection-quality indicator (prod too).
   const getConnectionStats = useCallback(async () => {
     const reports: RTCStatsReport[] = [];
@@ -1150,6 +1167,8 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
   }, []);
 
   return {
+    receiveVideo,
+    setReceiveVideo,
     getConnectionStats,
     localStream,
     remoteStreams,
