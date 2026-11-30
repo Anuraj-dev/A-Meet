@@ -29,6 +29,12 @@ export interface WhiteboardBoardProps {
 const COLORS = ['#202124', '#1a73e8', '#d93025', '#188038', '#f9ab00', '#a142f4', '#ffffff'];
 const WIDTHS = [2, 5, 10, 20];
 const FLUSH_MS = 40;
+// The eraser is drawn wider than the pen, but never past the server's limit
+// (a wider chunk would be dropped and erase only on this screen).
+const ERASER_SCALE = 3;
+const strokeWidth = (tool: WbTool, w: number) => (
+  tool === 'eraser' ? Math.min(w * ERASER_SCALE, WB_LIMITS.maxWidth) : w
+);
 const MIN_STEP = 0.0015;
 // Leave headroom under the server cap; a long stroke continues under a new id.
 const STROKE_SPLIT_AT = (WB_LIMITS.maxPointsPerStroke - WB_LIMITS.maxPointsPerChunk) * 2;
@@ -49,7 +55,7 @@ export default function WhiteboardBoard({
 
   // In-progress stroke bookkeeping (mutable, pointer-rate).
   const drawing = useRef<{
-    id: string; pending: number[]; sent: number; last: [number, number]; timer?: ReturnType<typeof setInterval>;
+    id: string; pointerId: number; pending: number[]; sent: number; last: [number, number]; timer?: ReturnType<typeof setInterval>;
   } | null>(null);
   const style = useRef({ tool, color, width });
   useEffect(() => { style.current = { tool, color, width }; }, [tool, color, width]);
@@ -84,7 +90,7 @@ export default function WhiteboardBoard({
     const d = drawing.current;
     if (!d || !d.pending.length) return;
     const { tool: t, color: c, width: w } = style.current;
-    onDraw({ id: d.id, tool: t, color: t === 'eraser' ? '#000000' : c, width: t === 'eraser' ? w * 3 : w, points: d.pending });
+    onDraw({ id: d.id, tool: t, color: t === 'eraser' ? '#000000' : c, width: strokeWidth(t, w), points: d.pending });
     d.sent += d.pending.length;
     d.pending = [];
     if (d.sent >= STROKE_SPLIT_AT) {
@@ -98,7 +104,7 @@ export default function WhiteboardBoard({
   const addPoint = (e: PointerEvent<HTMLCanvasElement>, force = false) => {
     const d = drawing.current;
     const canvas = canvasRef.current;
-    if (!d || !canvas) return;
+    if (!d || !canvas || e.pointerId !== d.pointerId) return;
     const p = normalizePoint(e.clientX, e.clientY, canvas.getBoundingClientRect());
     if (!force && Math.hypot(p[0] - d.last[0], p[1] - d.last[1]) < MIN_STEP) return;
     d.pending.push(p[0], p[1]);
@@ -108,24 +114,32 @@ export default function WhiteboardBoard({
 
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    // One stroke at a time: a second finger can't take over the active one.
+    if (drawing.current) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     canvas.setPointerCapture?.(e.pointerId);
     canvas.focus();
     const p = normalizePoint(e.clientX, e.clientY, canvas.getBoundingClientRect());
-    drawing.current = { id: newId(), pending: [p[0], p[1]], sent: 0, last: p };
+    drawing.current = { id: newId(), pointerId: e.pointerId, pending: [p[0], p[1]], sent: 0, last: p };
     drawing.current.timer = setInterval(flush, FLUSH_MS);
   };
 
-  const endStroke = (e: PointerEvent<HTMLCanvasElement>) => {
-    if (!drawing.current) return;
-    addPoint(e);
+  const finishStroke = (e: PointerEvent<HTMLCanvasElement>, withFinalPoint: boolean) => {
+    if (!drawing.current || e.pointerId !== drawing.current.pointerId) return;
+    if (withFinalPoint) addPoint(e);
     flush();
     clearInterval(drawing.current.timer);
     drawing.current = null;
   };
+  const endStroke = (e: PointerEvent<HTMLCanvasElement>) => finishStroke(e, true);
+  // Capture loss carries no meaningful position; just close the stroke.
+  const onLostCapture = (e: PointerEvent<HTMLCanvasElement>) => finishStroke(e, false);
 
-  useEffect(() => () => { clearInterval(drawing.current?.timer); }, []);
+  useEffect(() => () => {
+    clearInterval(drawing.current?.timer);
+    drawing.current = null;
+  }, []);
 
   const onKeyDown = (e: KeyboardEvent) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); void onUndo(); }
@@ -213,6 +227,7 @@ export default function WhiteboardBoard({
             onPointerMove={(e) => addPoint(e)}
             onPointerUp={endStroke}
             onPointerCancel={endStroke}
+            onLostPointerCapture={onLostCapture}
             style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', cursor: tool === 'eraser' ? 'cell' : 'crosshair', outline: 'none' }}
           />
           {openedByName && (
