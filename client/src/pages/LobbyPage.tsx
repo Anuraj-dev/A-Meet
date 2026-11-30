@@ -1,8 +1,8 @@
-import { useContext, useEffect, useRef, type MouseEvent, type ElementType } from 'react';
+import { useContext, useEffect, useRef, useState, type MouseEvent, type ElementType } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { motion } from 'framer-motion';
 import {
-  Alert, Avatar, Box, Button, CircularProgress, FormControl,
+  Alert, Avatar, AvatarGroup, Box, Button, CircularProgress, FormControl,
   IconButton, InputLabel, MenuItem, Select,
   Stack, Tooltip, Typography,
 } from '@mui/material';
@@ -19,6 +19,10 @@ import {
 import { useAuth } from '../context/AuthContext';
 import socket from '../services/socket';
 import { useKnock } from '../hooks/useKnock';
+import api from '../api/axios';
+import { describePresence } from '../utils/presence-text';
+import { getPeerColor } from '../utils/peer-color';
+import type { RoomMetadataDto } from '@a-meet/contracts';
 import { useLobbyMedia } from '../hooks/useLobbyMedia';
 import { RoomMetaContext } from '../components/RoomGuard';
 import VideoTile from '../components/VideoTile';
@@ -106,6 +110,21 @@ export default function LobbyPage() {
   const previewRef = useRef<HTMLDivElement | null>(null);
 
   const roomMeta = useContext(RoomMetaContext);
+  // Who's already in the call — seeded from the guard's fetch, refreshed live.
+  const [presence, setPresence] = useState<{ count: number; people: Array<{ name: string; avatar: string }> } | null>(
+    () => (roomMeta && typeof roomMeta.presentCount === 'number' ? { count: roomMeta.presentCount, people: roomMeta.present ?? [] } : null),
+  );
+  useEffect(() => {
+    if (!roomId) return undefined;
+    const id = setInterval(() => {
+      api.get<RoomMetadataDto>(`/rooms/${roomId}`)
+        .then(({ data }) => {
+          if (typeof data?.presentCount === 'number') setPresence({ count: data.presentCount, people: data.present ?? [] });
+        })
+        .catch(() => { /* keep the last known state */ });
+    }, 10_000);
+    return () => clearInterval(id);
+  }, [roomId]);
   const scheduledMeta = roomMeta?.scheduledFor && roomMeta.title ? roomMeta : null;
   const isScheduled = Boolean(scheduledMeta);
 
@@ -260,6 +279,7 @@ export default function LobbyPage() {
                 videoOn={videoOn}
                 audioOn={audioOn}
                 mirror
+                hideName
               />
               {!videoOn && (
                 <Typography sx={{
@@ -449,6 +469,24 @@ export default function LobbyPage() {
               </Typography>
               <Typography sx={{ fontFamily: DK.font, fontSize: 13, color: DK.dim }}>
                 {formatMeetingTime(scheduledMeta!.scheduledFor!)}
+              </Typography>
+            </Box>
+          )}
+
+          {/* Who's here */}
+          {presence && (
+            <Box component={motion.div} variants={item} sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 1.25 }}>
+              {presence.people.length > 0 && (
+                <AvatarGroup max={4} sx={{ '& .MuiAvatar-root': { width: 28, height: 28, fontSize: 12, fontWeight: 700, borderColor: DK.bg } }}>
+                  {presence.people.map((p, i) => (
+                    <Avatar key={`${p.name}-${i}`} src={p.avatar || undefined} alt={p.name} sx={{ bgcolor: getPeerColor(p.name), color: '#fff' }}>
+                      {p.name?.[0]}
+                    </Avatar>
+                  ))}
+                </AvatarGroup>
+              )}
+              <Typography sx={{ fontFamily: DK.font, fontSize: 14, color: DK.dim, fontWeight: 500 }}>
+                {describePresence(presence.people, presence.count)}
               </Typography>
             </Box>
           )}

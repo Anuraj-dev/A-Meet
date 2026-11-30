@@ -41,6 +41,8 @@ const knock = vi.hoisted(() => {
 vi.mock('../services/socket', () => ({ default: knock.socket }));
 
 import LobbyPage from './LobbyPage';
+import { RoomMetaContext } from '../components/RoomGuard';
+import type { RoomMetadataDto } from '@a-meet/contracts';
 
 const ROOM_ID = 'abc-defg-hij';
 
@@ -85,14 +87,16 @@ function mockDeviceSet() {
   });
 }
 
-function renderLobby() {
+function renderLobby(meta: Partial<RoomMetadataDto> | null = null) {
   return render(
     <ThemeProvider theme={theme}>
-      <MemoryRouter initialEntries={[`/lobby/${ROOM_ID}`]}>
-        <Routes>
-          <Route path="/lobby/:roomId" element={<LobbyPage />} />
-        </Routes>
-      </MemoryRouter>
+      <RoomMetaContext.Provider value={meta ? { roomId: ROOM_ID, active: true, ...meta } as RoomMetadataDto : null}>
+        <MemoryRouter initialEntries={[`/lobby/${ROOM_ID}`]}>
+          <Routes>
+            <Route path="/lobby/:roomId" element={<LobbyPage />} />
+          </Routes>
+        </MemoryRouter>
+      </RoomMetaContext.Provider>
     </ThemeProvider>,
   );
 }
@@ -283,6 +287,20 @@ describe('LobbyPage — locked meetings', () => {
 
     expect(await screen.findByText(/denied your request/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /ask again/i })).toBeInTheDocument();
+  });
+});
+
+describe('LobbyPage — who is here', () => {
+  it('says who is already in the call', async () => {
+    mockDeviceSet();
+    renderLobby({ presentCount: 2, present: [{ name: 'Ada', avatar: '' }, { name: 'Bob', avatar: '' }] });
+    expect(await screen.findByText('Ada and Bob are in this call')).toBeInTheDocument();
+  });
+
+  it('says when nobody is there yet', async () => {
+    mockDeviceSet();
+    renderLobby({ presentCount: 0, present: [] });
+    expect(await screen.findByText('No one else is here yet')).toBeInTheDocument();
   });
 });
 

@@ -26,22 +26,29 @@ function PresetThumb({ id }: { id: string }) {
 
 function Tile({ label, pressed, onClick, children }: { label: string; pressed: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <Box
-      component="button"
-      type="button"
-      aria-label={label}
-      aria-pressed={pressed}
-      title={label}
-      onClick={onClick}
-      sx={{
-        p: 0, border: '2px solid', borderColor: pressed ? 'primary.main' : 'divider', borderRadius: 2,
-        overflow: 'hidden', cursor: 'pointer', aspectRatio: '16 / 9', bgcolor: 'action.hover', color: 'text.primary',
-        display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative',
-        boxShadow: pressed ? '0 0 0 3px rgba(26,115,232,0.35)' : 'none',
-        '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 },
-      }}
-    >
-      {children}
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+      <Box
+        component="button"
+        type="button"
+        aria-label={label}
+        aria-pressed={pressed}
+        title={label}
+        onClick={onClick}
+        sx={{
+          p: 0, border: '2px solid', borderColor: pressed ? 'primary.main' : 'rgba(255,255,255,0.08)', borderRadius: '12px',
+          overflow: 'hidden', cursor: 'pointer', aspectRatio: '16 / 9', bgcolor: 'rgba(255,255,255,0.05)', color: 'text.primary',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative',
+          boxShadow: pressed ? '0 0 0 3px rgba(232,98,61,0.28)' : 'none',
+          transition: 'transform 0.15s ease, border-color 0.15s ease',
+          '&:hover': { transform: 'translateY(-2px)', borderColor: pressed ? 'primary.main' : 'rgba(255,255,255,0.22)' },
+          '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 },
+        }}
+      >
+        {children}
+      </Box>
+      <Typography aria-hidden variant="caption" noWrap sx={{ textAlign: 'center', color: pressed ? 'text.primary' : 'text.secondary', fontWeight: pressed ? 700 : 500 }}>
+        {label === 'Upload a background image' ? 'Upload' : label}
+      </Typography>
     </Box>
   );
 }

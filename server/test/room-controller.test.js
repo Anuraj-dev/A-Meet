@@ -202,6 +202,21 @@ describe('GET /api/rooms/:roomId (getRoom)', () => {
     expect((await authed('get', '/api/rooms/not-abre-ako', owner)).body.parentRoomId).toBeNull();
   });
 
+  it('reports who is in the call right now (for the lobby)', async () => {
+    const { addUser, removeUser } = await import('../src/socket/room-manager.js');
+    const owner = makeUser();
+    await seedScheduledRoom(owner, { roomId: 'who-sher-eee' });
+    addUser('who-sher-eee', 'sock-p1', { id: 'p1', name: 'Ada', email: 'a@x.io', avatar: 'a.png' });
+    addUser('who-sher-eee', 'sock-p2', { id: 'p2', name: 'Bob', email: 'b@x.io', avatar: '' });
+    try {
+      const res = await authed('get', '/api/rooms/who-sher-eee', owner);
+      expect(res.body.presentCount).toBe(2);
+      expect(res.body.present).toEqual([{ name: 'Ada', avatar: 'a.png' }, { name: 'Bob', avatar: '' }]);
+    } finally {
+      removeUser('sock-p1'); removeUser('sock-p2');
+    }
+  });
+
   it('404s on an unknown room id', async () => {
     const user = makeUser();
     const res = await authed('get', '/api/rooms/non-exis-tnt', user);

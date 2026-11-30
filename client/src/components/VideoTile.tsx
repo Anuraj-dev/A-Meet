@@ -30,6 +30,8 @@ interface VideoTileProps {
   objectFit?: CSSProperties['objectFit']; mirror?: boolean; showVolumeControl?: boolean;
   peerVolume?: number; onPeerVolumeChange?: (value: number) => void; pinned?: boolean;
   onPin?: () => void; spotlighted?: boolean; canSpotlight?: boolean; onSpotlight?: () => void;
+  /** Hide the name pill (e.g. the lobby already labels the preview). */
+  hideName?: boolean;
 }
 
 export default function VideoTile({
@@ -54,6 +56,7 @@ export default function VideoTile({
   spotlighted = false,
   canSpotlight = false,
   onSpotlight,
+  hideName = false,
 }: VideoTileProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -238,7 +241,7 @@ export default function VideoTile({
       )}
 
       {/* Name label (bottom-left) */}
-      {name && (
+      {name && !hideName && (
         <Box
           sx={{
             position: 'absolute',

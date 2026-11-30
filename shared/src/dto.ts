@@ -117,4 +117,7 @@ export interface RoomMetadataDto {
   createdAt?: string;
   /** Set on breakout rooms: the main meeting they were opened from. */
   parentRoomId?: string | null;
+  /** How many people are in the call right now, and the first few of them. */
+  presentCount?: number;
+  present?: Array<{ name: string; avatar: string }>;
 }

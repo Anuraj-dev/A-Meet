@@ -36,3 +36,10 @@ it('starts playback whenever a new stream is attached (e.g. camera turned on lat
   expect(play.mock.calls.length).toBeGreaterThan(callsAfterFirst);
   play.mockRestore();
 });
+
+it('can hide its name label when the surrounding UI already shows it', () => {
+  const { rerender } = render(<VideoTile name="Ada Lovelace" videoOn={false} />);
+  expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
+  rerender(<VideoTile name="Ada Lovelace" videoOn={false} hideName />);
+  expect(screen.queryByText('Ada Lovelace')).not.toBeInTheDocument();
+});
