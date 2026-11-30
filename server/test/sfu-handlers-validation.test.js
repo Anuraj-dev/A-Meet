@@ -408,8 +408,36 @@ describe('sfu-pause-consumer (data saver)', () => {
     await handlers['sfu-pause-consumer']({ consumerId: 'someone-elses' }, cb);
     expect(cb).toHaveBeenCalledWith({ error: 'consumer not found' });
 
+    getPeer.mockClear();
     const bad = vi.fn();
     await handlers['sfu-pause-consumer']({ consumerId: 42 }, bad);
-    expect(bad).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }));
+    // Validation-specific: the schema names the bad field, and the consumer
+    // lookup never runs (so "consumer not found" can't mask a missing check).
+    expect(bad).toHaveBeenCalledWith({ error: expect.stringMatching(/consumerId/) });
+    expect(bad).not.toHaveBeenCalledWith({ error: 'consumer not found' });
+    expect(getPeer).not.toHaveBeenCalled();
+  });
+});
+
+describe('SFU events sent without an acknowledgement', () => {
+  // Socket.IO events may arrive without an ack. The error path must not throw
+  // (an unhandled rejection takes the whole process down).
+  it.each([
+    ['sfu-pause-consumer', { consumerId: 42 }],
+    ['sfu-resume-consumer', {}],
+    ['sfu-create-transport', { direction: 'sideways' }],
+    ['sfu-get-rtp-capabilities', { roomId: 'nope' }],
+    ['sfu-get-producers', 'junk'],
+  ])('%s with no callback resolves without throwing', async (event, payload) => {
+    const { handlers } = setup();
+    await expect(Promise.resolve(handlers[event](payload))).resolves.not.toThrow();
+  });
+
+  it('an ack passed as the only argument still receives the response', async () => {
+    const { handlers } = setup();
+    listOtherProducers.mockReturnValue([]);
+    const cb = vi.fn();
+    await handlers['sfu-get-producers'](cb);
+    expect(cb).toHaveBeenCalledWith([]);
   });
 });

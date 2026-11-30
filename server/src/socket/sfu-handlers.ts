@@ -35,8 +35,23 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
   // the named per-socket bucket before the handler runs. `signaling` covers the
   // high-frequency SFU handshake; `chat` covers reactions/raise-hand. Host
   // moderation + teardown events stay unguarded (host-gated and low-frequency).
-  const on = (event: string, bucket: 'signaling' | 'chat', handler: (...args: any[]) => void): void => {
-    socket.on(event as never, socketRateLimiter.guard(socket, bucket, event, handler) as never);
+  //
+  // The ack is normalized here, once: Socket.IO events can arrive without an
+  // acknowledgement (or with the ack as the only argument), and an unguarded
+  // `callback(...)` in a catch block would turn into an unhandled rejection
+  // that takes the whole process down. Handlers always get (payload, ack).
+  const on = (
+    event: string,
+    bucket: 'signaling' | 'chat',
+    handler: (payload: any, callback: (response: unknown) => void) => unknown,
+  ): void => {
+    const normalized = (...args: unknown[]) => {
+      const last = args.at(-1);
+      const ack = typeof last === 'function' ? last as (response: unknown) => void : () => {};
+      const payload = typeof args[0] === 'function' ? undefined : args[0];
+      return handler(payload, ack);
+    };
+    socket.on(event as never, socketRateLimiter.guard(socket, bucket, event, normalized as never) as never);
   };
 
   // 1) Entry point: lazily create the room's Router, register this peer, and
