@@ -53,7 +53,9 @@ describe('transcript-summarize', () => {
     expect(ack.ok).toBe(true);
     expect(ack.summary).toMatchObject({ summary: 'We met.', entryCount: 2, transcriptRevision: 2, generatedBy: 'Hana' });
     expect(summarizeMeeting).toHaveBeenCalledWith({ entries: [entry('a'), entry('b')], title: 'Weekly' }, expect.anything());
-    expect(io.emits).toContainEqual(expect.objectContaining({ target: ROOM, event: 'transcript-summary' }));
+    expect(io.emits).toContainEqual({
+      target: ROOM, event: 'transcript-summary', payload: expect.objectContaining({ summary: 'We met.', transcriptRevision: 2 }),
+    });
   });
 
   it('non-admins cannot spend the model budget', async () => {
