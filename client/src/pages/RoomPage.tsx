@@ -51,6 +51,7 @@ import { useCallShortcuts } from '../hooks/useCallShortcuts';
 import { useCollab } from '../hooks/useCollab';
 import { formatDuration, useTalkTime } from '../hooks/useTalkTime';
 import { useRecorder } from '../hooks/useRecorder';
+import { useMeetingNotes } from '../hooks/useMeetingNotes';
 import { shareBlockedReason } from '../utils/share-policy';
 import { useHandQueue } from '../hooks/useHandQueue';
 import { useAutoLowerHand } from '../hooks/useAutoLowerHand';
@@ -93,7 +94,6 @@ import type {
   RoomUser,
   KnockDto,
   RoomPolicyDto,
-  MeetingSummaryDto,
   TranscriptContributorState,
   TranscriptEntry,
   TranscriptState,
@@ -253,25 +253,7 @@ export default function RoomPage() {
   useEffect(() => { userRef.current = user; }, [user]);
   const peerStatesRef = useRef<Record<string, PeerState>>({});
 
-  const [meetingSummary, setMeetingSummary] = useState<MeetingSummaryDto | null>(null);
-  const [summarizing, setSummarizing] = useState(false);
-  const [summaryError, setSummaryError] = useState('');
-  useEffect(() => {
-    const onSummary = (s: MeetingSummaryDto) => setMeetingSummary(s);
-    socket.on('transcript-summary', onSummary);
-    return () => { socket.off('transcript-summary', onSummary); };
-  }, []);
-  const requestSummary = () => {
-    setSummarizing(true);
-    setSummaryError('');
-    // Model calls can take a while on long meetings.
-    socket.timeout(90_000).emit('transcript-summarize', {}, (err, response) => {
-      setSummarizing(false);
-      if (err || !response) { setSummaryError("Couldn't reach the server — try again"); return; }
-      if ('error' in response && response.error) { setSummaryError(response.error); return; }
-      if ('summary' in response) setMeetingSummary(response.summary);
-    });
-  };
+  const { summary: meetingSummary, summarizing, summaryError, requestSummary } = useMeetingNotes(socket, roomId);
   // Meeting lock + people asking to join (admin sees the requests).
   const [roomLocked, setRoomLocked] = useState(false);
   const [knocks, setKnocks] = useState<KnockDto[]>([]);
