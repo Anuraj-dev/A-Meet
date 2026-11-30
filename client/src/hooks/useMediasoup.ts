@@ -43,6 +43,13 @@ type DisplayCaptureOptions = DisplayMediaStreamOptions & {
   audio: MediaTrackConstraints & { suppressLocalAudioPlayback?: boolean };
   systemAudio?: 'include' | 'exclude';
 };
+/** A camera processor (e.g. background blur): raw track in, processed track out. */
+export interface VideoEffect {
+  apply: (raw: MediaStreamTrack) => MediaStreamTrack;
+  /** Stop the current pipeline (does not stop the raw camera track). */
+  detach: () => void;
+}
+
 const DISPLAY_CAPTURE_OPTIONS: DisplayCaptureOptions = {
   video: { cursor: 'always' },
   audio: {
@@ -216,6 +223,41 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
     }
   }, []);
 
+  // ── Video effects (background blur) ──────────────────────────────────────
+  // The raw camera track is kept separately; what we send/preview is either the
+  // raw track or the effect's processed output.
+  const rawVideoRef = useRef<MediaStreamTrack | null>(null);
+  const videoEffectRef = useRef<VideoEffect | null>(null);
+  const outgoingVideo = useCallback((raw: MediaStreamTrack) => {
+    rawVideoRef.current = raw;
+    return videoEffectRef.current ? videoEffectRef.current.apply(raw) : raw;
+  }, []);
+  const releaseCamera = useCallback(() => {
+    videoEffectRef.current?.detach();
+    rawVideoRef.current?.stop();
+    rawVideoRef.current = null;
+  }, []);
+
+  const setVideoEffect = useCallback(async (effect: VideoEffect | null) => {
+    const previous = videoEffectRef.current;
+    if (previous === effect) return;
+    videoEffectRef.current = effect;
+    const raw = rawVideoRef.current;
+    const stream = localStreamRef.current;
+    const live = raw && raw.readyState !== 'ended' && desiredVideoOnRef.current && stream;
+    if (!live) { previous?.detach(); return; }
+    const next = effect ? effect.apply(raw) : raw;
+    try {
+      await producersRef.current.get('video')?.replaceTrack({ track: next });
+    } catch (err: unknown) {
+      if (import.meta.env.DEV) console.warn('[sfu] video effect swap failed:', errorMessage(err));
+    }
+    stream.getVideoTracks().forEach((t) => stream.removeTrack(t));
+    stream.addTrack(next);
+    setLocalStream(new MediaStream(stream.getTracks()));
+    previous?.detach();
+  }, []);
+
   const toggleVideo = useCallback(async () => {
     const next = !desiredVideoOnRef.current;
     desiredVideoOnRef.current = next;
@@ -228,8 +270,9 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       const stream = localStreamRef.current;
       stream?.getVideoTracks().forEach((track) => {
         stream.removeTrack(track);
-        track.stop();
+        if (track !== rawVideoRef.current) track.stop();
       });
+      releaseCamera();
       if (stream) setLocalStream(new MediaStream(stream.getTracks()));
       setHasCamera(false);
 
@@ -264,6 +307,7 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
         track.stop();
         return;
       }
+      track = outgoingVideo(track);
 
       let producer = producersRef.current.get('video');
       if (producer) {
@@ -285,7 +329,7 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
 
       localStream.getVideoTracks().forEach((oldTrack) => {
         localStream.removeTrack(oldTrack);
-        oldTrack.stop();
+        if (oldTrack !== track) oldTrack.stop();
       });
       localStream.addTrack(track);
       setLocalStream(new MediaStream(localStream.getTracks()));
@@ -306,7 +350,7 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       setHasCamera(false);
       if (import.meta.env.DEV) console.warn('[sfu] camera still unavailable:', errorName(err));
     }
-  }, []);
+  }, [outgoingVideo, releaseCamera]);
 
   const stopScreenShare = useCallback(() => {
     const producer = screenProducerRef.current;
@@ -927,7 +971,7 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
         try {
           const c = videoDeviceId ? { deviceId: { exact: videoDeviceId } } : true;
           const s = await navigator.mediaDevices.getUserMedia({ video: c });
-          s.getVideoTracks().forEach((t) => stream.addTrack(t));
+          s.getVideoTracks().forEach((t) => stream.addTrack(outgoingVideo(t)));
         } catch (err: unknown) {
           if (errorName(err) === 'NotAllowedError' || errorName(err) === 'NotFoundError') deniedCount++;
         }
@@ -1050,7 +1094,7 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       setIsScreenSharing(false);
       setLocalScreenStream(null);
     };
-  }, [roomId, logSfuStage]);
+  }, [roomId, logSfuStage, outgoingVideo]);
 
   // Dev-only WebRTC diagnostics: poll each consumer's inbound-rtp stats so the
   // overlay can show packet loss, jitter, bitrate and FEC — the concrete signal
@@ -1117,5 +1161,6 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
     retryMedia,
     permissionDenied,
     rtcStats,
+    setVideoEffect,
   };
 }

@@ -1,0 +1,197 @@
+import type { VideoEffect } from '../hooks/useMediasoup';
+
+// Background blur: MediaPipe selfie segmentation on each camera frame, then a
+// 2D-canvas composite (blurred frame underneath, the person masked on top).
+// Everything is self-hosted (model in /models, wasm in /mediapipe) and lazily
+// loaded the first time someone turns blur on.
+
+const WASM_BASE = '/mediapipe';
+const MODEL_URL = '/models/selfie_segmenter.tflite';
+const EDGE_LOW = 0.3;
+const EDGE_HIGH = 0.7;
+
+/** Confidence mask → RGBA mask (white, alpha = person) with a feathered edge. */
+export function maskToAlpha(mask: Float32Array, out: Uint8ClampedArray) {
+  const span = EDGE_HIGH - EDGE_LOW;
+  for (let i = 0, j = 0; i < mask.length; i += 1, j += 4) {
+    const t = (mask[i] - EDGE_LOW) / span;
+    out[j] = 255; out[j + 1] = 255; out[j + 2] = 255;
+    out[j + 3] = t <= 0 ? 0 : t >= 1 ? 255 : Math.round(t * 255);
+  }
+}
+
+type Segmenter = import('@mediapipe/tasks-vision').ImageSegmenter;
+let segmenterPromise: Promise<Segmenter> | null = null;
+
+async function loadSegmenter(): Promise<Segmenter> {
+  const { FilesetResolver, ImageSegmenter } = await import('@mediapipe/tasks-vision');
+  const fileset = await FilesetResolver.forVisionTasks(WASM_BASE);
+  const make = (delegate: 'GPU' | 'CPU') => ImageSegmenter.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: MODEL_URL, delegate },
+    runningMode: 'VIDEO',
+    outputCategoryMask: false,
+    outputConfidenceMasks: true,
+  });
+  try { return await make('GPU'); } catch { return make('CPU'); }
+}
+
+export function isBackgroundBlurSupported() {
+  return typeof window !== 'undefined'
+    && typeof (window as { WebAssembly?: unknown }).WebAssembly !== 'undefined'
+    && typeof HTMLCanvasElement !== 'undefined'
+    && typeof HTMLCanvasElement.prototype.captureStream === 'function';
+}
+
+type Canvas2D = HTMLCanvasElement | OffscreenCanvas;
+function makeCanvas(w: number, h: number): Canvas2D {
+  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+const ctx2d = (c: Canvas2D) => c.getContext('2d') as CanvasRenderingContext2D;
+
+/** One frame compositor, sized lazily to the incoming frames. */
+function createCompositor(segmenter: Segmenter, blurPx: number) {
+  let w = 0; let h = 0;
+  let out: Canvas2D; let person: Canvas2D; let small: Canvas2D; let maskC: Canvas2D | null = null;
+  let maskData: ImageData | null = null;
+  let lastTs = 0;
+  const supportsFilter = (() => {
+    try { const c = ctx2d(makeCanvas(1, 1)); return typeof c.filter === 'string'; } catch { return false; }
+  })();
+
+  function resize(nw: number, nh: number) {
+    w = nw; h = nh;
+    out = makeCanvas(w, h);
+    person = makeCanvas(w, h);
+    small = makeCanvas(Math.max(1, Math.round(w / 12)), Math.max(1, Math.round(h / 12)));
+  }
+
+  return {
+    get canvas() { return out; },
+    draw(source: CanvasImageSource & TexImageSource, sw: number, sh: number) {
+      if (!sw || !sh) return false;
+      if (sw !== w || sh !== h) resize(sw, sh);
+      const ts = Math.max(performance.now(), lastTs + 1);
+      lastTs = ts;
+      const result = segmenter.segmentForVideo(source, ts);
+      try {
+        const mask = result.confidenceMasks?.[0];
+        if (!mask) return false;
+        if (!maskC || maskC.width !== mask.width || maskC.height !== mask.height) {
+          maskC = makeCanvas(mask.width, mask.height);
+          maskData = new ImageData(mask.width, mask.height);
+        }
+        maskToAlpha(mask.getAsFloat32Array(), maskData!.data);
+        ctx2d(maskC).putImageData(maskData!, 0, 0);
+      } finally {
+        result.close();
+      }
+
+      const o = ctx2d(out);
+      if (supportsFilter) {
+        o.filter = `blur(${blurPx}px)`;
+        // Overdraw so the blur doesn't pull dark edges in.
+        o.drawImage(source, -blurPx, -blurPx, w + 2 * blurPx, h + 2 * blurPx);
+        o.filter = 'none';
+      } else {
+        const sctx = ctx2d(small);
+        sctx.imageSmoothingEnabled = true;
+        sctx.drawImage(source, 0, 0, small.width, small.height);
+        o.imageSmoothingEnabled = true;
+        o.drawImage(small, 0, 0, w, h);
+      }
+      const p = ctx2d(person);
+      p.globalCompositeOperation = 'copy';
+      p.drawImage(maskC!, 0, 0, w, h);
+      p.globalCompositeOperation = 'source-in';
+      p.drawImage(source, 0, 0, w, h);
+      p.globalCompositeOperation = 'source-over';
+      o.drawImage(person, 0, 0);
+      return true;
+    },
+  };
+}
+
+interface Pipeline { track: MediaStreamTrack; stop: () => void }
+
+// Chromium: insertable streams keep processing in background tabs.
+function insertablePipeline(raw: MediaStreamTrack, segmenter: Segmenter, blurPx: number): Pipeline | null {
+  const W = window as unknown as {
+    MediaStreamTrackProcessor?: new (o: { track: MediaStreamTrack }) => { readable: ReadableStream<VideoFrame> };
+    MediaStreamTrackGenerator?: new (o: { kind: 'video' }) => MediaStreamTrack & { writable: WritableStream<VideoFrame> };
+  };
+  if (!W.MediaStreamTrackProcessor || !W.MediaStreamTrackGenerator || typeof VideoFrame === 'undefined' || typeof OffscreenCanvas === 'undefined') return null;
+  const processor = new W.MediaStreamTrackProcessor({ track: raw });
+  const generator = new W.MediaStreamTrackGenerator({ kind: 'video' });
+  const comp = createCompositor(segmenter, blurPx);
+  const abort = new AbortController();
+  const transform = new TransformStream<VideoFrame, VideoFrame>({
+    transform(frame, controller) {
+      try {
+        if (comp.draw(frame, frame.displayWidth, frame.displayHeight)) {
+          controller.enqueue(new VideoFrame(comp.canvas as OffscreenCanvas, { timestamp: frame.timestamp }));
+          frame.close();
+        } else {
+          controller.enqueue(frame);
+        }
+      } catch {
+        controller.enqueue(frame);
+      }
+    },
+  });
+  processor.readable.pipeThrough(transform, { signal: abort.signal }).pipeTo(generator.writable, { signal: abort.signal }).catch(() => {});
+  return { track: generator, stop: () => { abort.abort(); generator.stop(); } };
+}
+
+// Everywhere else: hidden <video> → canvas → captureStream.
+function canvasPipeline(raw: MediaStreamTrack, segmenter: Segmenter, blurPx: number): Pipeline {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.srcObject = new MediaStream([raw]);
+  void video.play().catch(() => {});
+  const visible = document.createElement('canvas');
+  const vctx = visible.getContext('2d')!;
+  const comp = createCompositor(segmenter, blurPx);
+  const settings = raw.getSettings();
+  visible.width = settings.width ?? 640;
+  visible.height = settings.height ?? 480;
+  const out = visible.captureStream(30).getVideoTracks()[0];
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tick = () => {
+    if (stopped) return;
+    try {
+      if (video.readyState >= 2 && comp.draw(video, video.videoWidth, video.videoHeight)) {
+        if (visible.width !== video.videoWidth) { visible.width = video.videoWidth; visible.height = video.videoHeight; }
+        vctx.drawImage(comp.canvas, 0, 0);
+      }
+    } catch { /* drop the frame */ }
+    timer = setTimeout(tick, 33);
+  };
+  tick();
+  return {
+    track: out,
+    stop: () => { stopped = true; clearTimeout(timer); out.stop(); video.srcObject = null; },
+  };
+}
+
+/** Load the model (once) and return a VideoEffect for useMediasoup. */
+export async function createBackgroundBlur({ blurPx = 12 }: { blurPx?: number } = {}): Promise<VideoEffect> {
+  segmenterPromise ??= loadSegmenter().catch((err) => { segmenterPromise = null; throw err; });
+  const segmenter = await segmenterPromise;
+  let current: Pipeline | null = null;
+  return {
+    apply(raw) {
+      current?.stop();
+      current = insertablePipeline(raw, segmenter, blurPx) ?? canvasPipeline(raw, segmenter, blurPx);
+      return current.track;
+    },
+    detach() {
+      current?.stop();
+      current = null;
+    },
+  };
+}

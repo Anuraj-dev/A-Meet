@@ -9,6 +9,7 @@ import type { TypographyProps } from '@mui/material';
 import {
   ContentCopy as ContentCopyIcon,
   Keyboard as KeyboardIcon,
+  BlurOn as BlurIcon,
   Lock as LockIcon,
   LockOpen as LockOpenIcon,
   Draw as WhiteboardIcon,
@@ -68,6 +69,7 @@ import { downloadTranscript, mergeTranscriptEntries } from '../utils/transcript'
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '👏', '🎉'];
 const TRANSCRIPT_CONSENT_KEY = 'ameet:transcription-consent-v2';
+const BLUR_PREF_KEY = 'ameet:background-blur';
 
 type ActivePanel = 'chat' | 'people' | 'transcript' | 'activities' | null;
 type ContributorViewState = {
@@ -337,7 +339,34 @@ export default function RoomPage() {
     micGain, setMicGain,
     handRaised, toggleHand,
     activeSpeaker, socketConnected, mediaRecovery, retryMedia, permissionDenied, rtcStats,
+    setVideoEffect,
   } = useMediasoup(roomId, devices);
+
+  // Background blur (lazy-loads the segmentation model on first use).
+  const [blurOn, setBlurOn] = useState(() => {
+    try { return localStorage.getItem(BLUR_PREF_KEY) === 'on'; } catch { return false; }
+  });
+  const [blurLoading, setBlurLoading] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    if (!blurOn) { void setVideoEffect(null); return undefined; }
+    void import('../services/background-blur')
+      .then(({ createBackgroundBlur }) => createBackgroundBlur())
+      .then((effect) => { if (!cancelled) return setVideoEffect(effect); return undefined; })
+      .catch(() => {
+        if (cancelled) return;
+        setBlurOn(false);
+        pushNote({ kind: 'event', variant: 'info', text: "Background blur isn't available in this browser" });
+      })
+      .finally(() => { if (!cancelled) setBlurLoading(false); });
+    return () => { cancelled = true; };
+  }, [blurOn, setVideoEffect, pushNote]);
+  const toggleBlur = () => {
+    const next = !blurOn;
+    try { localStorage.setItem(BLUR_PREF_KEY, next ? 'on' : 'off'); } catch { /* session only */ }
+    setBlurLoading(next);
+    setBlurOn(next);
+  };
   const talkTime = useTalkTime(activeSpeaker);
 
   // Local recording + room-wide "who is recording" transparency.
@@ -757,6 +786,13 @@ export default function RoomPage() {
   };
 
   const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
+    {
+      key: 'blur',
+      label: blurOn ? 'Turn off background blur' : 'Blur my background',
+      secondary: blurLoading ? 'Loading…' : blurOn ? 'On' : undefined,
+      icon: <BlurIcon fontSize="small" color={blurOn ? 'primary' : undefined} />,
+      onClick: toggleBlur,
+    },
     ...(isHost ? [{
       key: 'lock',
       label: roomLocked ? 'Unlock meeting' : 'Lock meeting',

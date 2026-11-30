@@ -688,4 +688,67 @@ describe('useMediasoup', () => {
     expect(result.current.hasCamera).toBe(false);
     expect(result.current.permissionDenied).toBe(false);
   });
+
+  describe('video effects (background blur)', () => {
+    function fakeEffect() {
+      const processed = fakeTrack('video', 'processed');
+      return { processed, effect: { apply: vi.fn(() => processed), detach: vi.fn() } as any };
+    }
+
+    it('applying an effect sends and previews the processed track, keeping the camera alive', async () => {
+      const { result } = mount();
+      await waitForSetup();
+      const raw = result.current.localStream!.getVideoTracks()[0];
+      const { effect, processed } = fakeEffect();
+
+      await act(async () => { await result.current.setVideoEffect(effect); });
+
+      expect(effect.apply).toHaveBeenCalledWith(raw);
+      expect(result.current.localStream!.getVideoTracks()).toEqual([processed]);
+      expect(raw.stop).not.toHaveBeenCalled();
+      const producers = await Promise.all(H.sendTransports[0].produce.mock.results.map((r: any) => r.value));
+      const video = producers.find((p: any) => p.appData.mediaTag === 'video');
+      expect(video.replaceTrack).toHaveBeenCalledWith({ track: processed });
+    });
+
+    it('removing the effect restores the raw camera and releases the pipeline', async () => {
+      const { result } = mount();
+      await waitForSetup();
+      const raw = result.current.localStream!.getVideoTracks()[0];
+      const { effect } = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(effect); });
+
+      await act(async () => { await result.current.setVideoEffect(null); });
+
+      expect(result.current.localStream!.getVideoTracks()).toEqual([raw]);
+      expect(effect.detach).toHaveBeenCalled();
+    });
+
+    it('camera off with an effect stops the raw camera and the pipeline', async () => {
+      const { result } = mount();
+      await waitForSetup();
+      const raw = result.current.localStream!.getVideoTracks()[0];
+      const { effect } = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(effect); });
+
+      await act(async () => { await result.current.toggleVideo(); });
+
+      expect(raw.stop).toHaveBeenCalled();
+      expect(effect.detach).toHaveBeenCalled();
+    });
+
+    it('an effect chosen while the camera is off applies when it comes back on', async () => {
+      const { result } = mount({ startAudioOn: true, startVideoOn: false });
+      await waitForSetup();
+      const { effect, processed } = fakeEffect();
+      await act(async () => { await result.current.setVideoEffect(effect); });
+      expect(effect.apply).not.toHaveBeenCalled();
+
+      await act(async () => { await result.current.toggleVideo(); });
+
+      expect(effect.apply).toHaveBeenCalled();
+      expect(result.current.localStream!.getVideoTracks()).toEqual([processed]);
+    });
+  });
 });
+
