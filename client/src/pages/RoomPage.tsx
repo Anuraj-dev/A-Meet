@@ -292,12 +292,21 @@ export default function RoomPage() {
       socket.off('join-denied', onDenied);
     };
   }, [navigate, roomId]);
-  const respondToKnock = (socketId: string, admit: boolean) => {
-    setKnocks((prev) => prev.filter((k) => k.socketId !== socketId));
-    socket.emit('knock-respond', { socketId, admit }, (response) => {
-      if (response && 'error' in response && response.error) pushNote({ kind: 'event', variant: 'info', text: response.error });
+  // Resolves true once the server confirms; the row stays listed until then.
+  const respondToKnock = (socketId: string, admit: boolean) => new Promise<boolean>((resolve) => {
+    socket.timeout(8000).emit('knock-respond', { socketId, admit }, (err, response) => {
+      if (err || !response) {
+        pushNote({ kind: 'event', variant: 'info', text: "Couldn't reach the server — try again" });
+        return resolve(false);
+      }
+      if ('error' in response && response.error) {
+        pushNote({ kind: 'event', variant: 'info', text: response.error });
+        return resolve(false);
+      }
+      setKnocks((prev) => prev.filter((k) => k.socketId !== socketId));
+      return resolve(true);
     });
-  };
+  });
   const toggleRoomLock = () => {
     const next = !roomLocked;
     socket.emit('room-lock', { locked: next }, (response) => {
