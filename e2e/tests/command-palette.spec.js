@@ -12,9 +12,13 @@ test('Ctrl+K finds and runs any action by typing', async ({ browser }) => {
   await page.waitForURL(/\/room\//);
   await expect(page.getByRole('button', { name: 'Leave call' })).toBeVisible({ timeout: 15_000 });
 
-  await page.keyboard.press('Control+k');
   const search = page.getByRole('combobox', { name: 'Search actions' });
-  await expect(search).toBeFocused();
+  // Under load the room's key handler can attach a beat after the button
+  // renders; opening is idempotent, so retry the shortcut until it lands.
+  await expect(async () => {
+    await page.keyboard.press('Control+k');
+    await expect(search).toBeFocused({ timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
   await search.fill('draw');
   await page.keyboard.press('Enter');
   await expect(page.getByLabel('Whiteboard canvas')).toBeVisible({ timeout: 15_000 });

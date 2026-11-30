@@ -304,14 +304,17 @@ export default function ControlBar({
         </CircleButton>
       )}
 
-      <CircleButton
-        title={handRaised ? 'Lower hand' : 'Raise hand'}
-        onClick={onToggleHand}
-        variant={handRaised ? 'warning' : 'idle'}
-        pressed={handRaised}
-      >
-        <PanToolIcon />
-      </CircleButton>
+      {/* Phones keep only the essentials in the bar; hand/people/activities live in More. */}
+      {!isMobile && (
+        <CircleButton
+          title={handRaised ? 'Lower hand' : 'Raise hand'}
+          onClick={onToggleHand}
+          variant={handRaised ? 'warning' : 'idle'}
+          pressed={handRaised}
+        >
+          <PanToolIcon />
+        </CircleButton>
+      )}
 
       <GroupSep />
 
@@ -326,7 +329,7 @@ export default function ControlBar({
       </CircleButton>
 
       {/* People panel toggle */}
-      {onTogglePeople && (
+      {onTogglePeople && !isMobile && (
         <CircleButton
           title={showPeople ? 'Hide people' : 'Show people'}
           onClick={onTogglePeople}
@@ -338,7 +341,7 @@ export default function ControlBar({
         </CircleButton>
       )}
 
-      {onToggleActivities && (
+      {onToggleActivities && !isMobile && (
         <CircleButton
           title={showActivities ? 'Hide activities' : 'Show activities'}
           onClick={onToggleActivities}
@@ -508,6 +511,24 @@ export default function ControlBar({
         transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         slotProps={{ paper: { sx: { mb: 1, minWidth: 240, maxHeight: 'calc(100dvh - 120px)', overflowY: 'auto' } } }}
       >
+        {isMobile && (
+          <MenuItem onClick={() => { closeMore(); onToggleHand(); }}>
+            <ListItemIcon><PanToolIcon fontSize="small" color={handRaised ? 'warning' : undefined} /></ListItemIcon>
+            <ListItemText>{handRaised ? 'Lower hand' : 'Raise hand'}</ListItemText>
+          </MenuItem>
+        )}
+        {isMobile && onTogglePeople && (
+          <MenuItem onClick={() => { closeMore(); onTogglePeople(); }}>
+            <ListItemIcon><PeopleAltIcon fontSize="small" /></ListItemIcon>
+            <ListItemText primary={showPeople ? 'Hide people' : 'People'} secondary={peopleCount > 1 ? `${peopleCount} in the call` : undefined} />
+          </MenuItem>
+        )}
+        {isMobile && onToggleActivities && (
+          <MenuItem onClick={() => { closeMore(); onToggleActivities(); }}>
+            <ListItemIcon><Badge badgeContent={activitiesBadge} color="error" variant="dot"><ActivitiesIcon fontSize="small" /></Badge></ListItemIcon>
+            <ListItemText primary="Polls and Q&A" secondary={activitiesBadge ? `${activitiesBadge} new` : undefined} />
+          </MenuItem>
+        )}
         {isMobile && (
           <MenuItem onClick={() => { closeMore(); onReact(moreRef.current); }}>
             <ListItemIcon><EmojiEmotionsIcon fontSize="small" /></ListItemIcon>

@@ -457,5 +457,31 @@ describe('ControlBar', () => {
       expect(getComputedStyle(paper).maxHeight).not.toBe('none');
     });
   });
+
+  describe('phone layout', () => {
+    it('keeps only the essentials in the bar and moves the rest into More', () => {
+      isMobile = true;
+      try {
+        const props = renderBar({ onToggleActivities: vi.fn(), activitiesBadge: 1 });
+        for (const name of ['Raise hand', 'Show people', 'Show activities']) {
+          expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+        }
+        expect(screen.getByRole('button', { name: 'Turn off microphone' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Show chat' })).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: /raise hand/i }));
+        expect(props.onToggleHand).toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: /people/i }));
+        expect(props.onTogglePeople).toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: /polls and q&a/i }));
+        expect(props.onToggleActivities).toHaveBeenCalled();
+      } finally {
+        isMobile = false;
+      }
+    });
+  });
 });
 
