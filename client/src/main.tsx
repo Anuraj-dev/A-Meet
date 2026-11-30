@@ -6,6 +6,7 @@ import theme from './theme/theme';
 import { AuthProvider } from './context/AuthContext';
 import App from './App.jsx';
 import './utils/logger'; // registers window.onerror + sendBeacon flush
+import { registerServiceWorker } from './utils/register-sw';
 
 createRoot(document.getElementById('root')!).render(
   <BrowserRouter>
@@ -17,3 +18,5 @@ createRoot(document.getElementById('root')!).render(
     </ThemeProvider>
   </BrowserRouter>,
 );
+
+void registerServiceWorker(navigator, import.meta.env.PROD);

@@ -20,6 +20,7 @@ import {
   CloseRounded as CloseIcon,
   EventNoteRounded as EventNoteIcon,
 } from "@mui/icons-material";
+import { useNewMeetingShortcut } from "../hooks/useNewMeetingShortcut";
 import { useAuth } from "../context/AuthContext";
 import api from "../api/axios";
 import BrandMark from "../components/BrandMark";
@@ -88,6 +89,8 @@ export default function LandingPage() {
       setCreating(false);
     }
   }
+
+  useNewMeetingShortcut(Boolean(user), () => { void handleNewMeeting(); });
 
   function openSchedule() {
     setEditingMeeting(null);
