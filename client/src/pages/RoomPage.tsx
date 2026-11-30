@@ -66,6 +66,7 @@ import SettingsDialog from '../components/SettingsDialog';
 import BreakoutDialog from '../components/BreakoutDialog';
 import CommandPalette, { type PaletteCommand } from '../components/CommandPalette';
 import { useBreakouts } from '../hooks/useBreakouts';
+import { useChatAudience } from '../hooks/useChatAudience';
 import { downloadAttendance } from '../utils/attendance-csv';
 import { useConnectionQuality } from '../hooks/useConnectionQuality';
 import ConnectionBars from '../components/ConnectionBars';
@@ -186,7 +187,6 @@ export default function RoomPage() {
   const [input, setInput] = useState('');
   const [chatError, setChatError] = useState('');
   const [chatSendPending, setChatSendPending] = useState(false);
-  const [chatRecipientId, setChatRecipientId] = useState<string | null>(null);
   const [pinnedMessage, setPinnedMessage] = useState<ChatMessage | null>(null);
   useEffect(() => {
     const onReactions = ({ messageId, reactions }: { messageId: string; reactions: ChatMessage['reactions'] }) => {
@@ -810,13 +810,16 @@ export default function RoomPage() {
   const chatRecipients = users
     .filter((u) => u.id !== user?.id)
     .map((u) => ({ id: u.id, name: u.name ?? 'Participant' }));
+  const chatAudience = useChatAudience(chatRecipients);
 
   function sendMessage(e: FormEvent) {
     e.preventDefault();
-    if (!input.trim() || chatSendPending) return;
+    // A DM whose recipient left stays private: never fall back to everyone.
+    const { target } = chatAudience;
+    if (!input.trim() || chatSendPending || target.kind === 'departed') return;
     const sentText = input;
     setChatSendPending(true);
-    const to = chatRecipients.some((r) => r.id === chatRecipientId) ? chatRecipientId : null;
+    const to = target.kind === 'private' ? target.recipient.id : null;
     socket.timeout(8000).emit('chat-message', to ? { text: sentText, to } : { text: sentText }, (err, response) => {
       setChatSendPending(false);
       if (err || !response) {
@@ -2008,8 +2011,9 @@ export default function RoomPage() {
             currentUserId={user?.id}
             onClose={() => setActivePanel(null)}
             recipients={chatRecipients}
-            recipientId={chatRecipients.some((r) => r.id === chatRecipientId) ? chatRecipientId : null}
-            onRecipientChange={setChatRecipientId}
+            recipientId={chatAudience.target.kind === 'private' ? chatAudience.target.recipient.id : null}
+            departedRecipient={chatAudience.target.kind === 'departed' ? chatAudience.target.recipient : null}
+            onRecipientChange={chatAudience.choose}
             onReact={handleChatReact}
             pinned={pinnedMessage}
             canPin={isHost}

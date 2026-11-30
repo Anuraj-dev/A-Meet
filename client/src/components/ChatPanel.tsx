@@ -273,6 +273,11 @@ interface ChatPanelProps {
   /** null = everyone. */
   recipientId?: string | null;
   onRecipientChange?: (id: string | null) => void;
+  /**
+   * The private recipient this draft was addressed to has left. The draft
+   * stays bound to them and cannot be sent until the user picks a new audience.
+   */
+  departedRecipient?: { id: string; name: string } | null;
   onReact?: (messageId: string, emoji: string) => void;
   pinned?: ChatMessage | null;
   /** Meeting admin: may pin/unpin public messages. */
@@ -316,7 +321,7 @@ function messageKey(msg: ChatMessage): string {
 // Mobile: a bottom sheet (62vh, slides up over the video, with backdrop).
 export default function ChatPanel({
   messages, input, setInput, onSend, sendError, sending, currentUserId, onClose,
-  recipients = [], recipientId = null, onRecipientChange,
+  recipients = [], recipientId = null, onRecipientChange, departedRecipient = null,
   onReact, pinned = null, canPin = false, onPin, disabledReason,
 }: ChatPanelProps) {
   const [reactAnchor, setReactAnchor] = useState<{ el: HTMLElement; messageId: string } | null>(null);
@@ -334,10 +339,12 @@ export default function ChatPanel({
   const tooLong = input.length > CHAT_MESSAGE_LIMIT;
   const composerError = tooLong
     ? `Messages can be at most ${CHAT_MESSAGE_LIMIT} characters.`
-    : sendError;
+    : departedRecipient
+      ? `${departedRecipient.name} left the meeting. Choose who to send this to.`
+      : sendError;
 
   function handleSubmit(event: FormEvent) {
-    if (tooLong) {
+    if (tooLong || departedRecipient) {
       event.preventDefault();
       return;
     }
@@ -726,20 +733,23 @@ export default function ChatPanel({
         </Box>
       ) : (
       <Box component="form" onSubmit={handleSubmit} sx={{ px: 2, py: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
-        {onRecipientChange && recipients.length > 0 && (
+        {onRecipientChange && (recipients.length > 0 || departedRecipient) && (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
             <Typography variant="caption" color="text.secondary" id="chat-recipient-label">Send to</Typography>
             <Select
               size="small"
               variant="standard"
               disableUnderline
-              value={recipient ? recipient.id : ''}
+              value={departedRecipient ? departedRecipient.id : recipient ? recipient.id : ''}
               displayEmpty
               onChange={(e) => onRecipientChange(e.target.value ? String(e.target.value) : null)}
               inputProps={{ 'aria-label': 'Send to' }}
-              sx={{ fontSize: 13, fontWeight: 600, color: recipient ? '#c58af9' : 'text.primary' }}
+              sx={{ fontSize: 13, fontWeight: 600, color: recipient || departedRecipient ? '#c58af9' : 'text.primary' }}
             >
               <MenuItem value="">Everyone</MenuItem>
+              {departedRecipient && (
+                <MenuItem value={departedRecipient.id} disabled>{departedRecipient.name} (left)</MenuItem>
+              )}
               {recipients.map((r) => <MenuItem key={r.id} value={r.id}>{r.name}</MenuItem>)}
             </Select>
           </Box>
@@ -747,7 +757,9 @@ export default function ChatPanel({
         <TextField
           fullWidth
           size="small"
-          placeholder={recipient ? `Send a private message to ${recipient.name}` : 'Send a message to everyone'}
+          placeholder={departedRecipient
+            ? `Private message to ${departedRecipient.name}`
+            : recipient ? `Send a private message to ${recipient.name}` : 'Send a message to everyone'}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           autoComplete="off"
@@ -758,7 +770,7 @@ export default function ChatPanel({
               sx: { borderRadius: 999, bgcolor: 'rgba(255,255,255,0.04)' },
               endAdornment: (
                 <InputAdornment position="end">
-                  <IconButton type="submit" size="small" aria-label="Send message" disabled={!input.trim() || tooLong || sending} color="primary">
+                  <IconButton type="submit" size="small" aria-label="Send message" disabled={!input.trim() || tooLong || sending || Boolean(departedRecipient)} color="primary">
                     <SendIcon fontSize="small" />
                   </IconButton>
                 </InputAdornment>

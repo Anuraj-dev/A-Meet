@@ -237,6 +237,52 @@ describe('ChatPanel', () => {
     });
   });
 
+  describe('private message recipient', () => {
+    function renderComposer(props: { departedRecipient?: { id: string; name: string } | null; onSend?: (e: FormEvent) => void; onRecipientChange?: (id: string | null) => void }) {
+      const onSend = props.onSend ?? vi.fn((e: FormEvent) => e.preventDefault());
+      render(
+        <ThemeProvider theme={theme}>
+          <ChatPanel
+            messages={[]}
+            input="secret plan"
+            setInput={vi.fn()}
+            onSend={onSend}
+            sending={false}
+            currentUserId="me"
+            onClose={vi.fn()}
+            recipients={[{ id: 'u-carol', name: 'Carol' }]}
+            recipientId={null}
+            departedRecipient={props.departedRecipient}
+            onRecipientChange={props.onRecipientChange ?? vi.fn()}
+          />
+        </ThemeProvider>,
+      );
+      return { onSend };
+    }
+
+    it('shows that the chosen recipient left and blocks sending the private draft', () => {
+      const { onSend } = renderComposer({ departedRecipient: { id: 'u-bob', name: 'Bob' } });
+
+      expect(screen.getByText(/Bob left the meeting/i)).toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: 'Send to' })).toHaveTextContent('Bob (left)');
+      expect(screen.queryByPlaceholderText('Send a message to everyone')).not.toBeInTheDocument();
+      expect(sendButton()).toBeDisabled();
+
+      fireEvent.submit(sendButton().closest('form')!);
+      expect(onSend).not.toHaveBeenCalled();
+    });
+
+    it('lets the user explicitly switch a departed draft to everyone', async () => {
+      const onRecipientChange = vi.fn();
+      renderComposer({ departedRecipient: { id: 'u-bob', name: 'Bob' }, onRecipientChange });
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Send to' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'Everyone' }));
+
+      expect(onRecipientChange).toHaveBeenCalledWith(null);
+    });
+  });
+
   describe('empty / whitespace guard', () => {
     it('disables the send button and does not send when the input is empty', () => {
       const onSendSpy = vi.fn();
