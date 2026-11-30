@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  Avatar, Box, Button, Chip, IconButton, InputAdornment, Link, Modal, TextField, Tooltip, Typography,
+  Avatar, Box, Button, Chip, IconButton, InputAdornment, Link, MenuItem, Modal, Select, TextField, Tooltip, Typography,
   useMediaQuery,
 } from '@mui/material';
 import {
@@ -8,12 +8,18 @@ import {
   Close as CloseIcon,
   ContentCopy as ContentCopyIcon,
   ErrorOutlineOutlined as ErrorOutlineIcon,
+  Lock as LockIcon,
+  Reply as ReplyIcon,
   Send as SendIcon,
 } from '@mui/icons-material';
 import { usePanelDialog } from '../hooks/usePanelDialog';
 
 interface ChatSender { id: string; name?: string; avatar?: string }
-export interface ChatMessage { id?: string; kind?: 'text'; type?: 'event' | 'chat'; text: string; ts: string | number | Date; sender?: ChatSender }
+export interface ChatMessage {
+  id?: string; kind?: 'text'; type?: 'event' | 'chat'; text: string; ts: string | number | Date; sender?: ChatSender;
+  /** Private message recipient (only sender + recipient ever receive these). */
+  to?: { id: string; name: string };
+}
 const CHAT_MESSAGE_LIMIT = 16_000;
 const CHAT_COUNTER_THRESHOLD = 14_000;
 /** Collapse when text exceeds this many characters (spec: ~800). */
@@ -254,6 +260,11 @@ interface ChatPanelProps {
   sending: boolean;
   currentUserId?: string;
   onClose: () => void;
+  /** People you can message privately (excluding yourself). */
+  recipients?: Array<{ id: string; name: string }>;
+  /** null = everyone. */
+  recipientId?: string | null;
+  onRecipientChange?: (id: string | null) => void;
 }
 
 type CopyFeedback = { key: string; status: 'copied' | 'failed' };
@@ -288,7 +299,11 @@ function messageKey(msg: ChatMessage): string {
 
 // In-call chat. Desktop: a 372px wide in-flow side column.
 // Mobile: a bottom sheet (62vh, slides up over the video, with backdrop).
-export default function ChatPanel({ messages, input, setInput, onSend, sendError, sending, currentUserId, onClose }: ChatPanelProps) {
+export default function ChatPanel({
+  messages, input, setInput, onSend, sendError, sending, currentUserId, onClose,
+  recipients = [], recipientId = null, onRecipientChange,
+}: ChatPanelProps) {
+  const recipient = recipients.find((r) => r.id === recipientId) ?? null;
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Monotonic token so only the latest copy request may apply feedback.
@@ -477,7 +492,15 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
                 </Tooltip>
               )}
               <Box sx={{ maxWidth: '74%' }}>
-                {!isMe && (
+                {msg.to ? (
+                  <Typography
+                    variant="caption"
+                    sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mx: 0.5, color: '#c58af9', justifyContent: isMe ? 'flex-end' : 'flex-start' }}
+                  >
+                    <LockIcon sx={{ fontSize: 12 }} />
+                    {isMe ? `Privately to ${msg.to.name}` : `Privately from ${msg.sender?.name ?? 'someone'}`}
+                  </Typography>
+                ) : !isMe && (
                   <Typography variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
                     {msg.sender?.name}
                   </Typography>
@@ -486,8 +509,9 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
                   sx={{
                     px: 1.5, py: 1,
                     borderRadius: isMe ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
-                    bgcolor: isMe ? 'primary.main' : 'rgba(255,255,255,0.08)',
-                    color: isMe ? 'primary.contrastText' : 'text.primary',
+                    bgcolor: msg.to ? 'rgba(161,66,244,0.22)' : isMe ? 'primary.main' : 'rgba(255,255,255,0.08)',
+                    color: isMe && !msg.to ? 'primary.contrastText' : 'text.primary',
+                    border: msg.to ? '1px solid rgba(197,138,249,0.45)' : 'none',
                     wordBreak: 'break-word',
                   }}
                 >
@@ -536,6 +560,19 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
                   {formatTime(msg.ts)}
                 </Typography>
               </Box>
+              {!isMe && onRecipientChange && msg.sender?.id && recipients.some((r) => r.id === msg.sender?.id) && (
+                <Tooltip title={`Reply privately to ${msg.sender.name ?? ''}`}>
+                  <IconButton
+                    className="chat-copy-btn"
+                    size="small"
+                    aria-label={`Reply privately to ${msg.sender.name ?? 'sender'}`}
+                    onClick={() => onRecipientChange(msg.sender!.id)}
+                    sx={{ alignSelf: 'center', opacity: 0, transition: 'opacity 0.15s ease', color: 'text.secondary', width: 28, height: 28, '&:focus-visible': { opacity: 1 } }}
+                  >
+                    <ReplyIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
               {/* Copy sits at the bubble edge (sibling, not absolute — avoids overflow clip). */}
               <Tooltip title={copyLabel}>
                 <IconButton
@@ -571,10 +608,28 @@ export default function ChatPanel({ messages, input, setInput, onSend, sendError
 
       {/* Composer */}
       <Box component="form" onSubmit={handleSubmit} sx={{ px: 2, py: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
+        {onRecipientChange && recipients.length > 0 && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+            <Typography variant="caption" color="text.secondary" id="chat-recipient-label">Send to</Typography>
+            <Select
+              size="small"
+              variant="standard"
+              disableUnderline
+              value={recipient ? recipient.id : ''}
+              displayEmpty
+              onChange={(e) => onRecipientChange(e.target.value ? String(e.target.value) : null)}
+              inputProps={{ 'aria-label': 'Send to' }}
+              sx={{ fontSize: 13, fontWeight: 600, color: recipient ? '#c58af9' : 'text.primary' }}
+            >
+              <MenuItem value="">Everyone</MenuItem>
+              {recipients.map((r) => <MenuItem key={r.id} value={r.id}>{r.name}</MenuItem>)}
+            </Select>
+          </Box>
+        )}
         <TextField
           fullWidth
           size="small"
-          placeholder="Send a message to everyone"
+          placeholder={recipient ? `Send a private message to ${recipient.name}` : 'Send a message to everyone'}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           autoComplete="off"

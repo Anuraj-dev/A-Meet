@@ -139,6 +139,7 @@ export default function RoomPage() {
   const [input, setInput] = useState('');
   const [chatError, setChatError] = useState('');
   const [chatSendPending, setChatSendPending] = useState(false);
+  const [chatRecipientId, setChatRecipientId] = useState<string | null>(null);
   // Single right rail: only one of Chat / People / Transcript is open at a time (Meet-style).
   const [activePanel, setActivePanel] = useState<ActivePanel>(null); // 'chat' | 'people' | 'transcript' | null
   const showChat = activePanel === 'chat';
@@ -551,6 +552,7 @@ export default function RoomPage() {
         sender: msg.sender,
         text: msg.text,
         ts: msg.sentAt,
+        to: msg.to,
       }]);
       const fromOther = msg.sender?.id !== userIdRef.current;
       if (fromOther) playSound('message');
@@ -561,7 +563,7 @@ export default function RoomPage() {
           kind: 'chat',
           name: msg.sender?.name,
           avatar: msg.sender?.avatar,
-          text: msg.text,
+          text: msg.to ? `(privately) ${msg.text}` : msg.text,
           duration: 6000,
         });
       }
@@ -677,12 +679,18 @@ export default function RoomPage() {
   };
   const openChat = () => { setActivePanel('chat'); setUnreadCount(0); };
 
+  // Private chat targets: everyone else currently in the room (one row per person).
+  const chatRecipients = users
+    .filter((u) => u.id !== user?.id)
+    .map((u) => ({ id: u.id, name: u.name ?? 'Participant' }));
+
   function sendMessage(e: FormEvent) {
     e.preventDefault();
     if (!input.trim() || chatSendPending) return;
     const sentText = input;
     setChatSendPending(true);
-    socket.timeout(8000).emit('chat-message', { text: sentText }, (err, response) => {
+    const to = chatRecipients.some((r) => r.id === chatRecipientId) ? chatRecipientId : null;
+    socket.timeout(8000).emit('chat-message', to ? { text: sentText, to } : { text: sentText }, (err, response) => {
       setChatSendPending(false);
       if (err || !response) {
         setChatError("Couldn't send — try again");
@@ -1749,6 +1757,9 @@ export default function RoomPage() {
             sending={chatSendPending}
             currentUserId={user?.id}
             onClose={() => setActivePanel(null)}
+            recipients={chatRecipients}
+            recipientId={chatRecipients.some((r) => r.id === chatRecipientId) ? chatRecipientId : null}
+            onRecipientChange={setChatRecipientId}
           />
         )}
         {showPeople && (

@@ -1,4 +1,4 @@
-import { addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom, getRoomStartedAt } from './room-manager.js';
+import { addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom, getRoomStartedAt, getRoomSockets } from './room-manager.js';
 import { registerWebrtcHandlers } from './webrtc.js';
 import { registerSfuHandlers } from './sfu-handlers.js';
 import { emitSummarySnapshot, registerSummaryHandlers } from './summary-handlers.js';
@@ -169,6 +169,23 @@ export function registerHandlers(io: Server) {
       }
 
       const messageId = randomUUID();
+      const to = (payload as { to?: unknown }).to;
+      if (typeof to === 'string' && to) {
+        // Private message: only the sender's and the recipient's sockets (all tabs).
+        const sockets = getRoomSockets(roomId);
+        const recipient = sockets.find(([, u]) => u.id === to)?.[1];
+        if (!recipient || recipient.id === socket.user.id) {
+          return callback?.({ ok: false, code: 'RECIPIENT_NOT_FOUND', message: 'That person is no longer in the meeting.' });
+        }
+        const message = {
+          id: messageId, kind: 'text' as const, sender: socket.user, text, sentAt: Date.now(),
+          to: { id: recipient.id, name: recipient.name },
+        };
+        for (const [sid, u] of sockets) {
+          if (u.id === socket.user.id || u.id === recipient.id) io.to(sid).emit('chat-message', message);
+        }
+        return callback?.({ ok: true, messageId });
+      }
       io.to(roomId).emit('chat-message', {
         id: messageId,
         kind: 'text',

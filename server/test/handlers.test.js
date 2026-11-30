@@ -13,6 +13,7 @@ vi.mock('../src/socket/room-manager.js', () => ({
   isUserInRoom: vi.fn(() => false),
   getUserRoom: vi.fn(() => null),
   getRoomStartedAt: vi.fn(() => 1234),
+  getRoomSockets: vi.fn(() => []),
 }));
 vi.mock('../src/socket/webrtc.js', () => ({ registerWebrtcHandlers: vi.fn() }));
 vi.mock('../src/socket/sfu-handlers.js', () => ({ registerSfuHandlers: vi.fn() }));
@@ -75,7 +76,7 @@ import {
 import { chatMessageTokenCost, socketRateLimiter } from '../src/socket/rate-limit.js';
 import { env } from '../src/config/env.js';
 import {
-  addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom,
+  addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom, getRoomSockets,
 } from '../src/socket/room-manager.js';
 import { Room } from '../src/models/Room.js';
 import { isRoomAdmin } from '../src/rooms/room-admin.js';
@@ -491,6 +492,50 @@ describe('chat-message', () => {
 // `handlers['chat-message']` IS the guarded wrapper handlers.js registered,
 // spending tokens from the real env-configured chat bucket.
 // ---------------------------------------------------------------------------
+describe('private chat messages', () => {
+  const BOB = { id: 'user-bob', name: 'Bob' };
+  const CARA = { id: 'user-cara', name: 'Cara' };
+
+  it('delivers only to the sender and the recipient (every tab of each)', () => {
+    const { handlers, ioEmits } = setup({ ...USER, id: 'user-dm-sender' }, 'sock-1');
+    getUserRoom.mockReturnValue(ROOM);
+    getRoomSockets.mockReturnValue([
+      ['sock-1', { ...USER, id: 'user-dm-sender' }],
+      ['sock-bob-1', BOB], ['sock-bob-2', BOB],
+      ['sock-cara', CARA],
+    ]);
+    const callback = vi.fn();
+
+    handlers['chat-message']({ text: 'psst', to: 'user-bob' }, callback);
+
+    const targets = ioEmits.filter((e) => e.event === 'chat-message').map((e) => e.target).sort();
+    expect(targets).toEqual(['sock-1', 'sock-bob-1', 'sock-bob-2']);
+    expect(ioEmits.find((e) => e.event === 'chat-message').payload).toMatchObject({ text: 'psst', to: { id: 'user-bob', name: 'Bob' } });
+    expect(callback).toHaveBeenCalledWith({ ok: true, messageId: expect.any(String) });
+  });
+
+  it('rejects a recipient who is not in the meeting', () => {
+    const { handlers, ioEmits } = setup({ ...USER, id: 'user-dm-missing' });
+    getUserRoom.mockReturnValue(ROOM);
+    getRoomSockets.mockReturnValue([['sock-1', USER]]);
+    const callback = vi.fn();
+
+    handlers['chat-message']({ text: 'hello?', to: 'user-gone' }, callback);
+
+    expect(callback).toHaveBeenCalledWith(expect.objectContaining({ ok: false, code: 'RECIPIENT_NOT_FOUND' }));
+    expect(ioEmits.some((e) => e.event === 'chat-message')).toBe(false);
+  });
+
+  it('rejects messaging yourself privately', () => {
+    const { handlers } = setup({ ...USER, id: 'user-dm-self' });
+    getUserRoom.mockReturnValue(ROOM);
+    getRoomSockets.mockReturnValue([['sock-1', { ...USER, id: 'user-dm-self' }]]);
+    const callback = vi.fn();
+    handlers['chat-message']({ text: 'me', to: 'user-dm-self' }, callback);
+    expect(callback).toHaveBeenCalledWith(expect.objectContaining({ ok: false, code: 'RECIPIENT_NOT_FOUND' }));
+  });
+});
+
 describe('chat-message rate limiting (production wiring)', () => {
   it('guards chat-message on the chat bucket with the production cost + rateLimitAck options', () => {
     const guardSpy = vi.spyOn(socketRateLimiter, 'guard');

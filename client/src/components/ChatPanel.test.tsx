@@ -1062,3 +1062,63 @@ describe('ChatPanel', () => {
     });
   });
 });
+
+describe('ChatPanel — private messages', () => {
+  const base = {
+    input: 'hi', setInput: vi.fn(), onSend: vi.fn((e: FormEvent) => e.preventDefault()), sending: false,
+    currentUserId: 'me', onClose: vi.fn(),
+  };
+  const people = [{ id: 'bob', name: 'Bob' }, { id: 'cara', name: 'Cara' }];
+
+  it('labels private messages with who they are to / from', () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <ChatPanel
+          {...base}
+          messages={[
+            { type: 'chat', id: '1', text: 'secret', ts: 0, sender: { id: 'me', name: 'Me' }, to: { id: 'bob', name: 'Bob' } },
+            { type: 'chat', id: '2', text: 'reply', ts: 0, sender: { id: 'bob', name: 'Bob' }, to: { id: 'me', name: 'Me' } },
+          ]}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText('Privately to Bob')).toBeInTheDocument();
+    expect(screen.getByText('Privately from Bob')).toBeInTheDocument();
+  });
+
+  it('picks a recipient and updates the composer placeholder', () => {
+    const onRecipientChange = vi.fn();
+    const { rerender } = render(
+      <ThemeProvider theme={theme}>
+        <ChatPanel {...base} messages={[]} recipients={people} recipientId={null} onRecipientChange={onRecipientChange} />
+      </ThemeProvider>,
+    );
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /send to/i }));
+    fireEvent.click(screen.getByRole('option', { name: 'Cara' }));
+    expect(onRecipientChange).toHaveBeenCalledWith('cara');
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <ChatPanel {...base} messages={[]} recipients={people} recipientId="cara" onRecipientChange={onRecipientChange} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByPlaceholderText('Send a private message to Cara')).toBeInTheDocument();
+  });
+
+  it('"Reply privately" on someone else\'s message selects them', () => {
+    const onRecipientChange = vi.fn();
+    render(
+      <ThemeProvider theme={theme}>
+        <ChatPanel
+          {...base}
+          recipients={people}
+          recipientId={null}
+          onRecipientChange={onRecipientChange}
+          messages={[{ type: 'chat', id: '9', text: 'hey all', ts: 0, sender: { id: 'bob', name: 'Bob' } }]}
+        />
+      </ThemeProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reply privately to Bob' }));
+    expect(onRecipientChange).toHaveBeenCalledWith('bob');
+  });
+});

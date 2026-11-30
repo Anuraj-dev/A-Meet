@@ -14,12 +14,14 @@ export interface ChatMessagePayload {
   sender: AuthUserDto;
   text: string;
   sentAt: number;
+  /** Present on private messages: who it was sent to (only sender + recipient receive it). */
+  to?: { id: string; name: string };
 }
 export type SendChatMessageAck =
   | { ok: true; messageId: string }
   | {
     ok: false;
-    code: 'EMPTY_MESSAGE' | 'MESSAGE_TOO_LONG' | 'RATE_LIMITED' | 'NOT_IN_ROOM';
+    code: 'EMPTY_MESSAGE' | 'MESSAGE_TOO_LONG' | 'RATE_LIMITED' | 'NOT_IN_ROOM' | 'RECIPIENT_NOT_FOUND';
     message: string;
     maxLength?: number;
     retryAfterMs?: number;
@@ -119,7 +121,7 @@ export interface ServerToClientEvents extends WebRtcServerToClientEvents, Collab
 export interface RoomClientToServerEvents extends CollabClientToServerEvents {
   'join-room': (roomId: string) => void;
   'leave-room': (roomId?: string) => void;
-  'chat-message': (payload: { text: string }, callback: (response: SendChatMessageAck) => void) => void;
+  'chat-message': (payload: { text: string; to?: string }, callback: (response: SendChatMessageAck) => void) => void;
   'transcript-start': (payload: Record<string, never>, callback: (response: TranscriptControlAck) => void) => void;
   'transcript-stop': (payload: Record<string, never>, callback: (response: TranscriptControlAck) => void) => void;
   'transcript-contributor-start': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true }>) => void) => void;
