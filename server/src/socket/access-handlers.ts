@@ -7,17 +7,17 @@ import { socketRateLimiter } from './rate-limit.js';
 import {
   addKnock, admit, canEnter, findKnock, isLocked, listKnocks, removeKnock, setLocked,
 } from '../rooms/room-access.js';
-import type { AuthUser } from '../types.js';
 import { attendanceReport } from '../rooms/attendance.js';
 import { getPolicy, updatePolicy } from '../rooms/room-policy.js';
+import { getBreakouts } from '../rooms/breakout-manager.js';
+import { ROOM_CODE } from '../rooms/meeting-admission.js';
 
 // Meeting lock + knock-to-join ("ask to join"), Meet-style. Enforced at
-// join-room and at the SFU entry point (mayJoinRoom), so skipping the lobby
-// UI gains nothing.
+// join-room and at the SFU entry point (rooms/meeting-admission), so skipping
+// the lobby UI gains nothing.
 
 type IoLike = Pick<Server, 'to'>;
 type Ack = (response: unknown) => void;
-const ROOM_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 
 async function loadRoom(roomId: string) {
   try {
@@ -28,10 +28,19 @@ async function loadRoom(roomId: string) {
   }
 }
 
-/** Gate for join-room and the SFU entry point. */
-export async function mayJoinRoom(roomId: string, user: Pick<AuthUser, 'id'>): Promise<boolean> {
-  if (canEnter(roomId, user.id, false)) return true;
-  return isRoomAdmin(await loadRoom(roomId), user.id);
+/**
+ * Who a lock must keep admitted: everyone present, plus everyone out in this
+ * meeting's breakout rooms (present there or assigned) — they return here when
+ * the breakouts close, after the session (and its roster) is already gone.
+ */
+function admittedOnLock(roomId: string): string[] {
+  const ids = new Set(getRoomUsers(roomId).map((u) => u.id));
+  const session = getBreakouts(roomId);
+  if (session) {
+    Object.keys(session.assignments).forEach((id) => ids.add(id));
+    for (const r of session.rooms) getRoomUsers(r.roomId).forEach((u) => ids.add(u.id));
+  }
+  return [...ids];
 }
 
 async function notifyAdmins(io: IoLike, roomId: string) {
@@ -72,14 +81,14 @@ export function registerAccessHandlers(io: IoLike, socket: Socket) {
     if (!roomId) return ack({ error: 'Join the meeting first' });
     if (!isRoomAdmin(await loadRoom(roomId), socket.user.id)) return ack({ error: 'Only the meeting admin can lock the meeting' });
     const locked = Boolean((payload as { locked?: unknown } | undefined)?.locked);
-    setLocked(roomId, locked, getRoomUsers(roomId).map((u) => u.id));
+    setLocked(roomId, locked, admittedOnLock(roomId));
     io.to(roomId).emit('room-lock-state', { locked });
     logger.info({ event: locked ? 'room.locked' : 'room.unlocked', roomId, userId: socket.user.id }, 'meeting lock changed');
     // Unlocking lets everyone waiting straight in.
     if (!locked) {
       for (const k of listKnocks(roomId)) {
         removeKnock(k.socketId);
-        io.to(k.socketId).emit('knock-result', { admitted: true });
+        io.to(k.socketId).emit('knock-result', { admitted: true, roomId });
       }
       await notifyAdmins(io, roomId);
     }
@@ -90,9 +99,14 @@ export function registerAccessHandlers(io: IoLike, socket: Socket) {
     const roomId = (payload as { roomId?: unknown } | undefined)?.roomId;
     if (typeof roomId !== 'string' || !ROOM_CODE.test(roomId)) return ack({ error: 'Invalid meeting code' });
     const room = await loadRoom(roomId);
+    // The lookup awaited: a socket that left meanwhile must not leave a knock
+    // behind (its disconnect cleanup has already run).
+    if (socket.disconnected) return ack({ error: 'Disconnected' });
     if (!room) return ack({ error: 'Meeting not found' });
+    if (room.active === false) return ack({ error: 'Meeting has ended' });
     if (canEnter(roomId, socket.user.id, isRoomAdmin(room, socket.user.id))) return ack({ ok: true, status: 'admitted' });
-    addKnock(roomId, socket.id, socket.user);
+    const previous = addKnock(roomId, socket.id, socket.user);
+    if (previous && previous !== roomId) await notifyAdmins(io, previous);
     await notifyAdmins(io, roomId);
     logger.info({ event: 'room.knock', roomId, userId: socket.user.id }, 'asked to join a locked meeting');
     return ack({ ok: true, status: 'waiting' });
@@ -125,9 +139,12 @@ export function registerAccessHandlers(io: IoLike, socket: Socket) {
     if (getUserRoom(socket.id) !== knock.roomId || !isRoomAdmin(await loadRoom(knock.roomId), socket.user.id)) {
       return ack({ error: 'Only the meeting admin can let people in' });
     }
+    // The admin check awaited: answer only the request that was checked, not
+    // one the socket made since (possibly for another meeting).
+    if (findKnock(socketId)?.requestId !== knock.requestId) return ack({ error: 'That request is no longer waiting' });
     removeKnock(socketId);
     if (allow === true) admit(knock.roomId, knock.user.id);
-    io.to(socketId).emit('knock-result', { admitted: allow === true });
+    io.to(socketId).emit('knock-result', { admitted: allow === true, roomId: knock.roomId });
     await notifyAdmins(io, knock.roomId);
     return ack({ ok: true });
   });

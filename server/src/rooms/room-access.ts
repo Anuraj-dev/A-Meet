@@ -1,9 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../types.js';
 
 // Meeting lock + knock-to-join. In-memory: a server restart re-opens rooms,
 // which fails safe toward availability (the admin can lock again).
 
-export interface Knock { socketId: string; user: { id: string; name: string; avatar?: string }; since: number }
+export interface Knock {
+  socketId: string;
+  user: { id: string; name: string; avatar?: string };
+  since: number;
+  /** Identifies this request, so an answer can't land on a later one from the same socket. */
+  requestId: string;
+}
 
 const locked = new Set<string>();
 const admitted = new Map<string, Set<string>>();
@@ -36,11 +43,17 @@ export function canEnter(roomId: string, userId: string, isAdmin: boolean) {
   return !locked.has(roomId) || isAdmin || Boolean(admitted.get(roomId)?.has(userId));
 }
 
-export function addKnock(roomId: string, socketId: string, user: AuthUser, now = Date.now()) {
+/**
+ * Record a knock. A socket waits on one meeting at a time: any earlier request
+ * is withdrawn, and its room is returned so that meeting's admins can be told.
+ */
+export function addKnock(roomId: string, socketId: string, user: AuthUser, now = Date.now()): string | null {
+  const previous = removeKnock(socketId);
   const room = knocks.get(roomId) ?? new Map<string, Knock>();
-  room.set(socketId, { socketId, user: { id: user.id, name: user.name, avatar: user.avatar }, since: now });
+  room.set(socketId, { socketId, user: { id: user.id, name: user.name, avatar: user.avatar }, since: now, requestId: randomUUID() });
   knocks.set(roomId, room);
   knockRoom.set(socketId, roomId);
+  return previous;
 }
 
 export function findKnock(socketId: string): (Knock & { roomId: string }) | null {

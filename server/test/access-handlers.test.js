@@ -3,12 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../src/models/Room.js', () => ({ Room: { findOne: vi.fn() } }));
 vi.mock('../src/config/logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() } }));
 
-import { registerAccessHandlers, emitAccessSnapshot, mayJoinRoom } from '../src/socket/access-handlers.js';
+import { registerAccessHandlers, emitAccessSnapshot, handleAccessDisconnect } from '../src/socket/access-handlers.js';
+import { prepareAdmission } from '../src/rooms/meeting-admission.js';
+import { addKnock, canEnter, findKnock, listKnocks } from '../src/rooms/room-access.js';
+import { clearBreakouts, openBreakouts } from '../src/rooms/breakout-manager.js';
 import { addUser, removeUser } from '../src/socket/room-manager.js';
 import { clearAccess, isLocked } from '../src/rooms/room-access.js';
 import { Room } from '../src/models/Room.js';
+import { socketRateLimiter } from '../src/socket/rate-limit.js';
+import { env } from '../src/config/env.js';
+
+const mayJoinRoom = async (roomId, user) => (await prepareAdmission(roomId, user.id)).check().ok;
 
 const ROOM = 'abc-defg-hij';
+const ROOM2 = 'bcd-efgh-ijk';
 const host = { id: 'u-host', name: 'Hana' };
 const guest = { id: 'u-guest', name: 'Gus' };
 
@@ -31,9 +39,19 @@ beforeEach(() => {
   guestSock = makeSocket(guest, 's-guest');
   registerAccessHandlers(io, hostSock);
   registerAccessHandlers(io, guestSock);
+  // The limiter is keyed per user and outlives each test: start every test
+  // with a full bucket so the suite never trips it by accumulation.
+  for (const sock of [hostSock, guestSock]) {
+    Object.assign(socketRateLimiter.getState(sock, 'chat'), { tokens: env.rateLimit.socket.chat.capacity, violations: 0 });
+  }
   addUser(ROOM, 's-host', host);
 });
-afterEach(() => { removeUser('s-host'); removeUser('s-guest'); clearAccess(ROOM); });
+afterEach(() => {
+  ['s-host', 's-host2', 's-guest', 's-in-child'].forEach(removeUser);
+  handleAccessDisconnect(io, 's-guest');
+  clearAccess(ROOM); clearAccess(ROOM2);
+  clearBreakouts(ROOM);
+});
 
 describe('meeting lock', () => {
   it('only the admin can lock; the room is told', async () => {
@@ -64,7 +82,7 @@ describe('knocking', () => {
     expect(await mayJoinRoom(ROOM, guest)).toBe(false);
 
     expect((await call(hostSock, 'knock-respond', { socketId: 's-guest', admit: true })).ok).toBe(true);
-    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true }]);
+    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true, roomId: ROOM }]);
     expect(await mayJoinRoom(ROOM, guest)).toBe(true);
     expect(sent(io, 's-host', 'knock-pending').at(-1)).toEqual([]);
   });
@@ -73,7 +91,7 @@ describe('knocking', () => {
     await call(hostSock, 'room-lock', { locked: true });
     await call(guestSock, 'knock', { roomId: ROOM });
     await call(hostSock, 'knock-respond', { socketId: 's-guest', admit: false });
-    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: false }]);
+    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: false, roomId: ROOM }]);
     expect(await mayJoinRoom(ROOM, guest)).toBe(false);
   });
 
@@ -104,6 +122,78 @@ describe('knocking', () => {
   });
 });
 
+describe('one knock per socket', () => {
+  beforeEach(async () => {
+    addUser(ROOM2, 's-host2', host);
+    await call(hostSock, 'room-lock', { locked: true });
+    const host2 = makeSocket(host, 's-host2');
+    registerAccessHandlers(io, host2);
+    await call(host2, 'room-lock', { locked: true });
+  });
+
+  it('knocking on a second meeting withdraws the first request', async () => {
+    await call(guestSock, 'knock', { roomId: ROOM });
+    expect(listKnocks(ROOM)).toHaveLength(1);
+    await call(guestSock, 'knock', { roomId: ROOM2 });
+    expect(listKnocks(ROOM)).toEqual([]);
+    expect(listKnocks(ROOM2)).toEqual([expect.objectContaining({ socketId: 's-guest' })]);
+    // The first meeting's admins see the request disappear.
+    expect(sent(io, 's-host', 'knock-pending').at(-1)).toEqual([]);
+  });
+
+  it('a socket that disconnects during the room lookup leaves no knock behind', async () => {
+    vi.mocked(Room.findOne).mockReturnValueOnce({ select: () => ({ lean: async () => {
+      guestSock.disconnected = true;
+      handleAccessDisconnect(io, 's-guest');
+      return { admin: 'u-host', active: true };
+    } }) });
+    const ack = await call(guestSock, 'knock', { roomId: ROOM });
+    expect(ack.error).toBeTruthy();
+    expect(listKnocks(ROOM)).toEqual([]);
+    expect(findKnock('s-guest')).toBeNull();
+  });
+
+  it('an answer to a request the socket replaced does not touch the new one', async () => {
+    await call(guestSock, 'knock', { roomId: ROOM });
+    // While the host's answer is being checked, the guest knocks elsewhere.
+    vi.mocked(Room.findOne).mockReturnValueOnce({ select: () => ({ lean: async () => {
+      addKnock(ROOM2, 's-guest', guest);
+      return { admin: 'u-host', active: true };
+    } }) });
+    const ack = await call(hostSock, 'knock-respond', { socketId: 's-guest', admit: true });
+    expect(ack.error).toMatch(/no longer waiting/i);
+    expect(findKnock('s-guest')).toMatchObject({ roomId: ROOM2 });
+    expect(sent(io, 's-guest', 'knock-result')).toEqual([]);
+    expect(await mayJoinRoom(ROOM, guest)).toBe(false);
+  });
+
+  it('the answer names the meeting it is for', async () => {
+    await call(guestSock, 'knock', { roomId: ROOM });
+    await call(hostSock, 'knock-respond', { socketId: 's-guest', admit: true });
+    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true, roomId: ROOM }]);
+  });
+
+  it('refuses a knock on an ended meeting', async () => {
+    vi.mocked(Room.findOne).mockReturnValueOnce({ select: () => ({ lean: async () => ({ admin: 'u-host', active: false }) }) });
+    expect((await call(guestSock, 'knock', { roomId: ROOM })).error).toMatch(/ended/i);
+    expect(listKnocks(ROOM)).toEqual([]);
+  });
+});
+
+describe('locking while breakout rooms are open', () => {
+  it('keeps everyone in the breakout session admitted to the main room', async () => {
+    const CHILD = 'chi-ldro-oma';
+    openBreakouts(ROOM, [{ roomId: CHILD, name: 'Room 1' }], { 'u-assigned': CHILD });
+    addUser(CHILD, 's-in-child', { id: 'u-in-child', name: 'Joined later' });
+
+    expect((await call(hostSock, 'room-lock', { locked: true })).ok).toBe(true);
+
+    expect(canEnter(ROOM, 'u-assigned', false)).toBe(true);
+    expect(canEnter(ROOM, 'u-in-child', false)).toBe(true);
+    expect(canEnter(ROOM, 'u-stranger', false)).toBe(false);
+  });
+});
+
 describe('snapshot', () => {
   it('admins get the lock state and waiting list on join; guests only the lock state', async () => {
     await call(hostSock, 'room-lock', { locked: true });
@@ -123,7 +213,7 @@ describe('unlocking', () => {
     await call(hostSock, 'room-lock', { locked: true });
     await call(guestSock, 'knock', { roomId: ROOM });
     await call(hostSock, 'room-lock', { locked: false });
-    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true }]);
+    expect(sent(io, 's-guest', 'knock-result')).toEqual([{ admitted: true, roomId: ROOM }]);
   });
 });
 

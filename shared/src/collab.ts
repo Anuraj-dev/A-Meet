@@ -175,7 +175,7 @@ export interface AccessServerToClientEvents {
   /** Admins only: everyone currently waiting to be let in. */
   'knock-pending': (knocks: KnockDto[]) => void;
   /** To a knocker: the admin's answer. */
-  'knock-result': (payload: { admitted: boolean }) => void;
+  'knock-result': (payload: { admitted: boolean; roomId?: string }) => void;
   /**
    * join-room refused: the meeting is locked and you weren't admitted, it
    * doesn't exist, it has ended (or its breakout session closed), or the

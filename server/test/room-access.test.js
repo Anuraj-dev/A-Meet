@@ -36,12 +36,23 @@ describe('room access', () => {
     addKnock(ROOM, 's-1', guest, 100);
     addKnock(ROOM, 's-2', { ...guest, id: 'u-2', name: 'Two' }, 200);
     expect(listKnocks(ROOM)).toEqual([
-      { socketId: 's-1', user: { id: 'u-guest', name: 'Gus', avatar: '' }, since: 100 },
-      { socketId: 's-2', user: { id: 'u-2', name: 'Two', avatar: '' }, since: 200 },
+      { socketId: 's-1', user: { id: 'u-guest', name: 'Gus', avatar: '' }, since: 100, requestId: expect.any(String) },
+      { socketId: 's-2', user: { id: 'u-2', name: 'Two', avatar: '' }, since: 200, requestId: expect.any(String) },
     ]);
     expect(findKnock('s-2')).toMatchObject({ roomId: ROOM, user: { id: 'u-2' } });
     expect(removeKnock('s-1')).toBe(ROOM);
     expect(listKnocks(ROOM).map((k) => k.socketId)).toEqual(['s-2']);
     expect(removeKnock('nope')).toBeNull();
+  });
+
+  it('a socket waits on one meeting at a time; each request gets a fresh id', () => {
+    const OTHER = 'bcd-efgh-ijk';
+    expect(addKnock(ROOM, 's-1', guest)).toBeNull();
+    const first = findKnock('s-1').requestId;
+    expect(addKnock(OTHER, 's-1', guest)).toBe(ROOM);
+    expect(listKnocks(ROOM)).toEqual([]);
+    expect(findKnock('s-1')).toMatchObject({ roomId: OTHER });
+    expect(findKnock('s-1').requestId).not.toBe(first);
+    clearAccess(OTHER);
   });
 });
