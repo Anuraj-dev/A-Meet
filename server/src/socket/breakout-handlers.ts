@@ -2,6 +2,7 @@ import type { Server, Socket } from 'socket.io';
 import { BREAKOUT_LIMITS, type BreakoutStateDto } from '@a-meet/contracts';
 import { Room } from '../models/Room.js';
 import { createUniqueRoom } from '../controllers/room.controller.js';
+import { markMeetingEnded } from '../rooms/ended-meetings.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
 import { logger } from '../config/logger.js';
 import { getRoomSockets, getRoomUsers, getUserRoom } from './room-manager.js';
@@ -81,6 +82,30 @@ export function refreshBreakoutOverview(io: IoLike, roomId: string) {
   if (getBreakouts(parentRoomId)) void notifyAdmins(io, parentRoomId);
 }
 
+/**
+ * End a parent's breakout rooms: mark the children ended (admission refuses
+ * them at once), tell everyone in them, then deactivate them in the database.
+ * The session is forgotten only once that write succeeds, so a failed end is
+ * retried by ending again. Returns false when no breakouts were open; throws
+ * when the write fails.
+ */
+export async function endBreakoutSession(
+  io: IoLike, parentRoomId: string, notice: 'breakout-closed' | 'sfu-meeting-ended',
+): Promise<boolean> {
+  const session = getBreakouts(parentRoomId);
+  if (!session) return false;
+  const children = session.rooms.map((r) => r.roomId);
+  children.forEach((roomId) => markMeetingEnded(roomId));
+  for (const roomId of children) {
+    if (notice === 'breakout-closed') io.to(roomId).emit('breakout-closed', { parentRoomId });
+    else io.to(roomId).emit('sfu-meeting-ended');
+  }
+  await Room.updateMany({ roomId: { $in: children } }, { $set: { active: false } });
+  closeBreakouts(parentRoomId);
+  logger.info({ event: 'breakout.closed', roomId: parentRoomId, rooms: children.length }, 'breakout rooms closed');
+  return true;
+}
+
 export function registerBreakoutHandlers(io: IoLike, socket: Socket) {
   const on = (event: string, fn: (parentRoomId: string, payload: unknown, ack: Ack) => unknown) => {
     socket.on(event, socketRateLimiter.guard(socket, 'chat', event, (...args: unknown[]) => {
@@ -127,6 +152,7 @@ export function registerBreakoutHandlers(io: IoLike, socket: Socket) {
       releaseBreakouts(parentRoomId);
       // A partial open leaves no orphaned live child meetings behind.
       if (!opened && rooms.length) {
+        rooms.forEach((r) => markMeetingEnded(r.roomId));
         await Room.updateMany({ roomId: { $in: rooms.map((r) => r.roomId) } }, { $set: { active: false } });
       }
     }
@@ -162,11 +188,14 @@ export function registerBreakoutHandlers(io: IoLike, socket: Socket) {
   });
 
   on('breakout-close', async (parentRoomId, _payload, ack) => {
-    const children = closeBreakouts(parentRoomId);
-    if (!children.length) return ack({ error: 'No breakout rooms are open' });
-    for (const roomId of children) io.to(roomId).emit('breakout-closed', { parentRoomId });
-    await Room.updateMany({ roomId: { $in: children } }, { $set: { active: false } });
-    logger.info({ event: 'breakout.closed', roomId: parentRoomId, rooms: children.length }, 'breakout rooms closed');
+    let closed;
+    try {
+      closed = await endBreakoutSession(io, parentRoomId, 'breakout-closed');
+    } catch (err) {
+      logger.warn({ event: 'breakout.closeFailed', roomId: parentRoomId, err: err instanceof Error ? err.message : String(err) }, 'could not close breakout rooms');
+      return ack({ error: 'Could not close breakout rooms — try again' });
+    }
+    if (!closed) return ack({ error: 'No breakout rooms are open' });
     await notifyAdmins(io, parentRoomId);
     return ack({ ok: true });
   });

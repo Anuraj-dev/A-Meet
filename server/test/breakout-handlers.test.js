@@ -9,6 +9,9 @@ import { addUser, removeUser } from '../src/socket/room-manager.js';
 import { clearBreakouts, getBreakouts } from '../src/rooms/breakout-manager.js';
 import { Room } from '../src/models/Room.js';
 import { createUniqueRoom } from '../src/controllers/room.controller.js';
+import { forgetEnded, isMeetingEnded } from '../src/rooms/ended-meetings.js';
+import { socketRateLimiter } from '../src/socket/rate-limit.js';
+import { env } from '../src/config/env.js';
 
 const MAIN = 'mai-nmee-tng';
 const host = { id: 'u-host', name: 'Hana' };
@@ -40,6 +43,11 @@ beforeEach(() => {
   guestSock = makeSocket(p1, 's-1');
   registerBreakoutHandlers(io, hostSock);
   registerBreakoutHandlers(io, guestSock);
+  // The limiter is keyed per user and outlives each test: start every test
+  // with a full bucket so the suite never trips it by accumulation.
+  for (const sock of [hostSock, guestSock]) {
+    Object.assign(socketRateLimiter.getState(sock, 'chat'), { tokens: env.rateLimit.socket.chat.capacity, violations: 0 });
+  }
   addUser(MAIN, 's-host', host);
   addUser(MAIN, 's-1', p1);
   addUser(MAIN, 's-2', p2);
@@ -147,6 +155,28 @@ describe('running breakout rooms', () => {
     expect(closed[0].payload).toEqual({ parentRoomId: MAIN });
     expect(Room.updateMany).toHaveBeenCalledWith({ roomId: { $in: state.rooms.map((r) => r.roomId) } }, { $set: { active: false } });
     expect(getBreakouts(MAIN)).toBeNull();
+  });
+
+  it('closing marks the child meetings ended before the database write lands', async () => {
+    const { state } = await call(hostSock, 'breakout-open', { count: 1 });
+    const child = state.rooms[0].roomId;
+    let endedWhenWritten;
+    vi.mocked(Room.updateMany).mockImplementationOnce(async () => { endedWhenWritten = isMeetingEnded(child); return {}; });
+    await call(hostSock, 'breakout-close', {});
+    expect(endedWhenWritten).toBe(true);
+    forgetEnded(child);
+  });
+
+  it('a close whose database write fails keeps the session so it can be retried', async () => {
+    const { state } = await call(hostSock, 'breakout-open', { count: 1 });
+    vi.mocked(Room.updateMany).mockRejectedValueOnce(new Error('db down'));
+
+    expect((await call(hostSock, 'breakout-close', {})).error).toBeTruthy();
+    expect(getBreakouts(MAIN)).not.toBeNull();
+
+    expect((await call(hostSock, 'breakout-close', {})).ok).toBe(true);
+    expect(getBreakouts(MAIN)).toBeNull();
+    forgetEnded(state.rooms[0].roomId);
   });
 
   it('the host can manage them from inside a breakout room', async () => {

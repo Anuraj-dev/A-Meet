@@ -21,7 +21,7 @@ vi.mock('../src/sfu/sfu-rooms.js', () => ({
   closeRoomIfEmpty: vi.fn(),
 }));
 vi.mock('../src/models/Room.js', () => ({
-  Room: { findOne: vi.fn(), updateOne: vi.fn() },
+  Room: { findOne: vi.fn(), updateOne: vi.fn(), updateMany: vi.fn() },
 }));
 vi.mock('../src/config/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
@@ -32,6 +32,8 @@ import { getOrCreateRoom, getRoom, getPeer } from '../src/sfu/sfu-rooms.js';
 import { addUser, removeUser } from '../src/socket/room-manager.js';
 import { Room } from '../src/models/Room.js';
 import { roomQuery } from './helpers/room-query.js';
+import { forgetEnded, isMeetingEnded } from '../src/rooms/ended-meetings.js';
+import { clearBreakouts, getBreakouts, openBreakouts } from '../src/rooms/breakout-manager.js';
 
 // A well-formed Google Meet-style room code (xxx-xxxx-xxx); the SFU entry point
 // validates this format and DB existence before seeding the socket→room map.
@@ -386,6 +388,53 @@ describe('SFU host-moderation authorization', () => {
 
       expect(emittedTo(ioEmits, ROOM, 'sfu-meeting-ended')).toBe(true);
       expect(Room.updateOne).toHaveBeenCalledWith({ roomId: ROOM }, { $set: { active: false } });
+    });
+
+    afterEach(() => { forgetEnded(ROOM); forgetEnded(CHILD); clearBreakouts(ROOM); });
+    const CHILD = 'chi-ldro-oma';
+
+    it('host: the end is visible to admission at once, before the database write lands', async () => {
+      const { handlers } = setup({ userId: HOST_ID });
+      await joinRoom(handlers);
+      asHost();
+      let endedWhenWritten;
+      Room.updateOne.mockImplementation(async () => { endedWhenWritten = isMeetingEnded(ROOM); return {}; });
+
+      await handlers['sfu-end-meeting']();
+
+      expect(endedWhenWritten).toBe(true);
+    });
+
+    it('host: ending the main meeting also ends its open breakout rooms', async () => {
+      const { handlers, ioEmits } = setup({ userId: HOST_ID });
+      await joinRoom(handlers);
+      asHost();
+      Room.updateOne.mockResolvedValue({});
+      Room.updateMany.mockResolvedValue({});
+      openBreakouts(ROOM, [{ roomId: CHILD, name: 'Room 1' }], {});
+
+      await handlers['sfu-end-meeting']();
+
+      expect(emittedTo(ioEmits, CHILD, 'sfu-meeting-ended')).toBe(true);
+      expect(isMeetingEnded(CHILD)).toBe(true);
+      expect(Room.updateMany).toHaveBeenCalledWith({ roomId: { $in: [CHILD] } }, { $set: { active: false } });
+      expect(getBreakouts(ROOM)).toBeNull();
+    });
+
+    it('host: if the breakouts cannot be ended, they stay listed so the end can be retried', async () => {
+      const { handlers } = setup({ userId: HOST_ID });
+      await joinRoom(handlers);
+      asHost();
+      Room.updateOne.mockResolvedValue({});
+      Room.updateMany.mockRejectedValueOnce(new Error('db down')).mockResolvedValueOnce({});
+      openBreakouts(ROOM, [{ roomId: CHILD, name: 'Room 1' }], {});
+
+      await handlers['sfu-end-meeting']();
+      expect(getBreakouts(ROOM)).not.toBeNull();
+      expect(isMeetingEnded(CHILD)).toBe(true);
+
+      await handlers['sfu-end-meeting']();
+      expect(getBreakouts(ROOM)).toBeNull();
     });
 
     it('non-host: neither ends the meeting nor mutates the room', async () => {

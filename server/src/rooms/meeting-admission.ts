@@ -3,6 +3,7 @@ import { isRoomAdmin } from './room-admin.js';
 import { canEnter } from './room-access.js';
 import { getBreakoutForChild, getBreakouts } from './breakout-manager.js';
 import { isUserInRoom } from '../socket/room-manager.js';
+import { isMeetingEnded } from './ended-meetings.js';
 
 // One admission check for every way into a meeting: signaling (join-room) and
 // media (the SFU entry point). Both subscribe the socket to a Socket.IO room
@@ -49,13 +50,14 @@ export async function prepareAdmission(roomId: string, userId: string): Promise<
 
   const check = (): AdmissionResult => {
     if (!room) return { ok: false, reason: 'not-found' };
-    if (room.active === false) return { ok: false, reason: 'ended' };
+    // The documents were read once; an end since then is only in memory.
+    if (room.active === false || isMeetingEnded(roomId)) return { ok: false, reason: 'ended' };
     if (parentRoomId) {
       // A breakout is entered through its parent: the session must still be
       // open, and the caller must be the parent's admin, or admitted to the
       // parent and assigned to this very room.
       if (getBreakoutForChild(roomId)?.parentRoomId !== parentRoomId) return { ok: false, reason: 'ended' };
-      if (!parent || parent.active === false) return { ok: false, reason: 'ended' };
+      if (!parent || parent.active === false || isMeetingEnded(parentRoomId)) return { ok: false, reason: 'ended' };
       if (isParentAdmin || isAdmin) return { ok: true };
       if (!canEnter(parentRoomId, userId, false)) return { ok: false, reason: 'locked' };
       if (getBreakouts(parentRoomId)?.assignments[userId] !== roomId) return { ok: false, reason: 'locked' };

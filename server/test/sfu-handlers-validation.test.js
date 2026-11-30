@@ -36,6 +36,7 @@ import { Room } from '../src/models/Room.js';
 import { roomQuery } from './helpers/room-query.js';
 import { clearAccess, setLocked } from '../src/rooms/room-access.js';
 import { addUser, removeUser } from '../src/socket/room-manager.js';
+import { forgetEnded, markMeetingEnded } from '../src/rooms/ended-meetings.js';
 import { clearBreakouts, openBreakouts } from '../src/rooms/breakout-manager.js';
 import {
   MAX_TRANSPORTS_PER_PEER, MAX_PRODUCERS_PER_PEER, MAX_CONSUMERS_PER_PEER,
@@ -181,6 +182,20 @@ describe('SFU admission', () => {
     expect(addPeer).not.toHaveBeenCalled();
     expect(socket.join).not.toHaveBeenCalled();
     expect(closeRoomIfEmpty).toHaveBeenCalledWith(ROOM);
+  });
+
+  it('does not register a peer for a meeting ended while the router was created', async () => {
+    const { handlers, socket } = setup();
+    Room.findOne.mockImplementation(() => roomQuery({ active: true, admin: 'user-1' }));
+    getOrCreateRoom.mockImplementation(async () => { markMeetingEnded(ROOM); return makeRoom(); });
+    const cb = vi.fn();
+
+    await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, cb);
+
+    expect(cb).toHaveBeenCalledWith({ error: 'Meeting has ended' });
+    expect(addPeer).not.toHaveBeenCalled();
+    expect(socket.join).not.toHaveBeenCalled();
+    forgetEnded(ROOM);
   });
 
   it('does not register a socket that disconnected while the router was created', async () => {

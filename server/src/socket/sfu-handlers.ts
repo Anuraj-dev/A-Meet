@@ -16,6 +16,8 @@ import {
 } from '../sfu/sfu-rooms.js';
 import { Room } from '../models/Room.js';
 import { prepareAdmission, type AdmissionDenial } from '../rooms/meeting-admission.js';
+import { markMeetingEnded } from '../rooms/ended-meetings.js';
+import { endBreakoutSession } from './breakout-handlers.js';
 import { getPolicy } from '../rooms/room-policy.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
 import { getUserRoom } from './room-manager.js';
@@ -517,9 +519,17 @@ export function registerSfuHandlers(io: Server, socket: Socket, hooks: SfuHooks 
     try {
       const room = await Room.findOne({ roomId });
       if (!isRoomAdmin(room, socket.user?.id)) return;
+      // Admission reads the room once; mark the end in memory first so an
+      // admission already past that read can't register a peer afterwards.
+      markMeetingEnded(roomId);
       io.to(roomId).emit('sfu-meeting-ended');
       await Room.updateOne({ roomId }, { $set: { active: false } });
-    } catch { /* ignore */ }
+      // Its breakout rooms end with it (kept listed until that succeeds, so
+      // ending again retries).
+      await endBreakoutSession(io, roomId, 'sfu-meeting-ended');
+    } catch (err) {
+      logger.warn({ event: 'meeting.endFailed', roomId, err: err instanceof Error ? err.message : String(err) }, 'could not fully end the meeting');
+    }
   });
 
   // --- Host moderation (M12) -------------------------------------------------

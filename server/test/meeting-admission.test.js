@@ -8,6 +8,7 @@ vi.mock('../src/models/Room.js', () => ({ Room: { findOne: vi.fn() } }));
 import { parseRoomCode, prepareAdmission } from '../src/rooms/meeting-admission.js';
 import { admit, clearAccess, setLocked } from '../src/rooms/room-access.js';
 import { clearBreakouts, openBreakouts } from '../src/rooms/breakout-manager.js';
+import { forgetEnded, isMeetingEnded, markMeetingEnded } from '../src/rooms/ended-meetings.js';
 import { addUser, removeUser } from '../src/socket/room-manager.js';
 import { Room } from '../src/models/Room.js';
 
@@ -31,6 +32,7 @@ afterEach(() => {
   clearAccess(MAIN); clearAccess(CHILD);
   clearBreakouts(MAIN);
   removeUser('s-x');
+  forgetEnded(MAIN); forgetEnded(CHILD);
 });
 
 const decide = async (roomId, userId) => (await prepareAdmission(roomId, userId)).check();
@@ -83,6 +85,27 @@ describe('main meetings', () => {
     expect(admission.check()).toEqual({ ok: true });
     setLocked(MAIN, true, []);
     expect(admission.check()).toEqual({ ok: false, reason: 'locked' });
+  });
+});
+
+describe('a meeting ended while admission was in progress', () => {
+  it('check() sees an end marked after the documents were loaded', async () => {
+    const admission = await prepareAdmission(MAIN, HOST);
+    markMeetingEnded(MAIN);
+    expect(admission.check()).toEqual({ ok: false, reason: 'ended' });
+  });
+
+  it('a breakout whose parent was just ended is refused', async () => {
+    openBreakouts(MAIN, [{ roomId: CHILD, name: 'Room 1' }], { 'u-1': CHILD });
+    const admission = await prepareAdmission(CHILD, 'u-1');
+    markMeetingEnded(MAIN);
+    expect(admission.check()).toEqual({ ok: false, reason: 'ended' });
+  });
+
+  it('the mark lapses once the database has long since caught up', () => {
+    markMeetingEnded(MAIN, 0);
+    expect(isMeetingEnded(MAIN, 1)).toBe(true);
+    expect(isMeetingEnded(MAIN, 24 * 60 * 60 * 1000)).toBe(false);
   });
 });
 

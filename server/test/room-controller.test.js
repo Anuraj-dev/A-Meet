@@ -5,6 +5,7 @@ import { createApp } from '../src/app.js';
 import { signToken, COOKIE_NAME } from '../src/middleware/auth.js';
 import { Room } from '../src/models/Room.js';
 import { useMongoMemoryServer } from './helpers/mongo.js';
+import { forgetEnded, isMeetingEnded } from '../src/rooms/ended-meetings.js';
 
 // Route-level integration tests for room.controller.js driven through
 // room.routes.js with real Mongoose models against an in-memory MongoDB. The
@@ -153,6 +154,9 @@ describe('DELETE /api/rooms/scheduled/:roomId (cancelScheduledRoom)', () => {
 
     const doc = await Room.findOne({ roomId: 'cap-quiz-low' });
     expect(doc.active).toBe(false);
+    // Admissions already past their room read see the cancel too.
+    expect(isMeetingEnded('cap-quiz-low')).toBe(true);
+    forgetEnded('cap-quiz-low');
   });
 
   it('rejects a non-owner and leaves the meeting active', async () => {

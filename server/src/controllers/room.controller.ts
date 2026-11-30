@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { Room } from '../models/Room.js';
 import { User } from '../models/User.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
+import { markMeetingEnded } from '../rooms/ended-meetings.js';
 import { getRoomUsers } from '../socket/room-manager.js';
 
 // Generates a Google Meet-style code: xxx-xxxx-xxx (lowercase letters only).
@@ -126,6 +127,7 @@ export async function cancelScheduledRoom(req: Request, res: Response, next: Nex
     const room = await loadOwnedMeeting(req, res);
     if (!room) return undefined;
     room.active = false;
+    markMeetingEnded(room.roomId as string);
     await room.save();
     return res.status(204).end();
   } catch (err) {
