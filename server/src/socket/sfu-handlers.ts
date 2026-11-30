@@ -16,6 +16,7 @@ import {
 } from '../sfu/sfu-rooms.js';
 import { Room } from '../models/Room.js';
 import { canEnter } from '../rooms/room-access.js';
+import { getPolicy } from '../rooms/room-policy.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
 import { getUserRoom } from './room-manager.js';
 import { logger } from '../config/logger.js';
@@ -204,6 +205,11 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
       // Per-peer producer cap (DoS guard): a legitimate client tops out at four
       // tracks (mic, camera, screen video, screen audio); reject beyond the cap.
       if (peer.producers.size >= MAX_PRODUCERS_PER_PEER) throw new Error('too many producers');
+      // Host controls: presenting may be limited to the admin.
+      if (appData?.source === 'screen' && roomId && !getPolicy(roomId).allowScreenShare
+          && !isRoomAdmin(await Room.findOne({ roomId }), socket.user?.id)) {
+        throw new Error('Presenting is turned off by the host');
+      }
 
       const producer = await transport.produce({ kind, rtpParameters, appData });
       peer.producers.set(producer.id, producer);
@@ -439,7 +445,12 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
     // on the SFU-off E2E harness, where `socketRoom` is never populated.
     const roomId = socketRoom.get(socket.id) ?? getUserRoom(socket.id);
     if (!roomId) return;
-    io.in(roomId).emit('sfu-reaction', { emoji: value.emoji, socketId: socket.id });
+    const send = () => io.in(roomId).emit('sfu-reaction', { emoji: value.emoji, socketId: socket.id });
+    if (getPolicy(roomId).allowReactions) { send(); return; }
+    // Host controls: reactions limited to the admin.
+    return Room.findOne({ roomId })
+      .then((room) => { if (isRoomAdmin(room, socket.user?.id)) send(); })
+      .catch(() => {});
   });
 
   // 13) Host ends the meeting for everyone: verify the caller is the room host,

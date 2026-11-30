@@ -21,7 +21,7 @@ export type SendChatMessageAck =
   | { ok: true; messageId: string }
   | {
     ok: false;
-    code: 'EMPTY_MESSAGE' | 'MESSAGE_TOO_LONG' | 'RATE_LIMITED' | 'NOT_IN_ROOM' | 'RECIPIENT_NOT_FOUND';
+    code: 'EMPTY_MESSAGE' | 'MESSAGE_TOO_LONG' | 'RATE_LIMITED' | 'NOT_IN_ROOM' | 'RECIPIENT_NOT_FOUND' | 'CHAT_DISABLED';
     message: string;
     maxLength?: number;
     retryAfterMs?: number;

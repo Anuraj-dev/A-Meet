@@ -430,4 +430,32 @@ describe('ControlBar', () => {
       expect(screen.queryByRole('button', { name: /activities/i })).not.toBeInTheDocument();
     });
   });
+
+  describe('host controls', () => {
+    it('disables presenting and reactions with the reason', () => {
+      renderBar({ shareDisabledReason: 'Presenting is turned off by the host', reactDisabledReason: 'Reactions are turned off by the host' });
+      expect(screen.queryByRole('button', { name: 'Present now' })).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Presenting is turned off by the host')).toBeInTheDocument();
+      expect(screen.getByLabelText('Reactions are turned off by the host')).toBeInTheDocument();
+    });
+  });
+
+  describe('More menu organisation', () => {
+    it('groups injected items under headings and keeps the menu within the screen', () => {
+      renderBar({
+        moreItems: [
+          { key: 'a', label: 'Host thing', icon: null, onClick: vi.fn(), group: 'Host tools' },
+          { key: 'b', label: 'Video thing', icon: null, onClick: vi.fn(), group: 'Your video' },
+          { key: 'c', label: 'Other video thing', icon: null, onClick: vi.fn(), group: 'Your video' },
+        ],
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+      const menu = screen.getByRole('menu');
+      const headings = within(menu).getAllByText(/^(Host tools|Your video)$/).map((h) => h.textContent);
+      expect(headings).toEqual(['Host tools', 'Your video']);
+      const paper = menu.closest('.MuiPaper-root') as HTMLElement;
+      expect(getComputedStyle(paper).maxHeight).not.toBe('none');
+    });
+  });
 });
+

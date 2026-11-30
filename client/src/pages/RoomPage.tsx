@@ -9,6 +9,7 @@ import type { TypographyProps } from '@mui/material';
 import {
   ContentCopy as ContentCopyIcon,
   Keyboard as KeyboardIcon,
+  AdminPanelSettings as HostControlsIcon,
   VideocamOff as NoIncomingVideoIcon,
   PersonOff as HideSelfIcon,
   MeetingRoom as BreakoutIcon,
@@ -46,6 +47,7 @@ import {
   BACKGROUND_PREF_KEY, LEGACY_BLUR_KEY, parseBackgroundChoice, type BackgroundChoice,
 } from '../utils/background-choice';
 import KnockRequests from '../components/KnockRequests';
+import HostControlsDialog from '../components/HostControlsDialog';
 import BreakoutDialog from '../components/BreakoutDialog';
 import { useBreakouts } from '../hooks/useBreakouts';
 import { downloadAttendance } from '../utils/attendance-csv';
@@ -72,6 +74,7 @@ import type {
   RoomMetadataDto,
   RoomUser,
   KnockDto,
+  RoomPolicyDto,
   MeetingSummaryDto,
   TranscriptContributorState,
   TranscriptEntry,
@@ -349,6 +352,29 @@ export default function RoomPage() {
     const timers = noteTimers.current;
     return () => { Object.values(timers).forEach(clearTimeout); };
   }, []);
+
+  const [policy, setPolicy] = useState<RoomPolicyDto>({ allowChat: true, allowScreenShare: true, allowReactions: true });
+  const [hostControlsOpen, setHostControlsOpen] = useState(false);
+  const policyRef = useRef(policy);
+  useEffect(() => {
+    const onPolicy = (next: RoomPolicyDto) => {
+      const prev = policyRef.current;
+      policyRef.current = next;
+      setPolicy(next);
+      const changes: string[] = [];
+      if (prev.allowChat !== next.allowChat) changes.push(`chat ${next.allowChat ? 'on' : 'off'}`);
+      if (prev.allowScreenShare !== next.allowScreenShare) changes.push(`presenting ${next.allowScreenShare ? 'on' : 'off'}`);
+      if (prev.allowReactions !== next.allowReactions) changes.push(`reactions ${next.allowReactions ? 'on' : 'off'}`);
+      if (changes.length) pushNote({ kind: 'event', variant: 'info', text: `The host turned ${changes.join(', ')}` });
+    };
+    socket.on('room-policy', onPolicy);
+    return () => { socket.off('room-policy', onPolicy); };
+  }, [pushNote]);
+  const changePolicy = (patch: Partial<RoomPolicyDto>) => {
+    socket.emit('room-policy-set', patch, (response) => {
+      if (response && 'error' in response && response.error) pushNote({ kind: 'event', variant: 'info', text: response.error });
+    });
+  };
 
   const devices = {
     videoDeviceId: locationState?.videoDeviceId,
@@ -879,8 +905,17 @@ export default function RoomPage() {
   };
 
   const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
+    ...(isHost ? [{
+      key: 'host-controls',
+      group: 'Host tools',
+      label: 'Host controls',
+      secondary: 'Chat, presenting, reactions',
+      icon: <HostControlsIcon fontSize="small" />,
+      onClick: () => setHostControlsOpen(true),
+    }] : []),
     {
       key: 'data-saver',
+      group: 'Your video',
       label: receiveVideo ? 'Turn off incoming video' : 'Turn on incoming video',
       secondary: receiveVideo ? 'Saves data on slow connections' : 'Audio and presentations only',
       icon: <NoIncomingVideoIcon fontSize="small" color={receiveVideo ? undefined : 'primary'} />,
@@ -888,12 +923,14 @@ export default function RoomPage() {
     },
     {
       key: 'hide-self',
+      group: 'Your video',
       label: hideSelf ? 'Show self view' : 'Hide self view',
       icon: <HideSelfIcon fontSize="small" color={hideSelf ? 'primary' : undefined} />,
       onClick: toggleHideSelf,
     },
     ...(isHost ? [{
       key: 'attendance',
+      group: 'Host tools',
       label: 'Download attendance',
       secondary: 'CSV: who joined and for how long',
       icon: <AttendanceIcon fontSize="small" />,
@@ -901,6 +938,7 @@ export default function RoomPage() {
     }] : []),
     ...(isHost ? [{
       key: 'breakouts',
+      group: 'Host tools',
       label: 'Breakout rooms',
       secondary: breakouts.state?.active ? `${breakouts.state.rooms.length} open` : undefined,
       icon: <BreakoutIcon fontSize="small" color={breakouts.state?.active ? 'primary' : undefined} />,
@@ -908,6 +946,7 @@ export default function RoomPage() {
     }] : []),
     {
       key: 'background',
+      group: 'Your video',
       label: 'Backgrounds and effects',
       secondary: backgroundLoading ? 'Loading…' : background.kind === 'none' ? undefined : background.kind === 'blur' ? 'Blur on' : 'Background on',
       icon: <BlurIcon fontSize="small" color={background.kind === 'none' ? undefined : 'primary'} />,
@@ -915,6 +954,7 @@ export default function RoomPage() {
     },
     ...(isHost ? [{
       key: 'lock',
+      group: 'Host tools',
       label: roomLocked ? 'Unlock meeting' : 'Lock meeting',
       secondary: roomLocked ? 'Anyone with the link can join' : 'New people must ask to join',
       icon: roomLocked ? <LockOpenIcon fontSize="small" /> : <LockIcon fontSize="small" />,
@@ -922,6 +962,7 @@ export default function RoomPage() {
     }] : []),
     ...(recorder.supported && !isMobile ? [{
       key: 'record',
+      group: 'Meeting',
       label: recorder.recording ? 'Stop recording' : 'Record meeting',
       secondary: recorder.recording ? undefined : 'Saved to your device',
       icon: recorder.recording ? <StopRecordIcon fontSize="small" color="error" /> : <RecordIcon fontSize="small" />,
@@ -929,11 +970,12 @@ export default function RoomPage() {
     }] : []),
     {
       key: 'whiteboard',
+      group: 'Meeting',
       label: !wbState.active ? 'Start a whiteboard' : showWhiteboard ? 'Hide whiteboard' : 'Show whiteboard',
       icon: <WhiteboardIcon fontSize="small" />,
       onClick: () => { void handleWhiteboardItem(); },
     },
-    { key: 'shortcuts', label: 'Keyboard shortcuts', icon: <KeyboardIcon fontSize="small" />, onClick: () => setShortcutsOpen(true) },
+    { key: 'shortcuts', group: 'Meeting', label: 'Keyboard shortcuts', icon: <KeyboardIcon fontSize="small" />, onClick: () => setShortcutsOpen(true) },
   ];
 
   async function handleCopyLink() {
@@ -1834,6 +1876,9 @@ export default function RoomPage() {
               outputVolume={outputVolume} onOutputVolumeChange={setOutputVolume}
               showPinToggle={hasScreen} pinned={controlsPinned} onTogglePin={() => setControlsPinned((v) => !v)}
               moreItems={moreItems}
+              moreGroupOrder={['Host tools', 'Meeting', 'Your video']}
+              shareDisabledReason={!isHost && !policy.allowScreenShare ? 'Presenting is turned off by the host' : undefined}
+              reactDisabledReason={!isHost && !policy.allowReactions ? 'Reactions are turned off by the host' : undefined}
               showActivities={showActivities}
               activitiesBadge={collab.unseen}
               onToggleActivities={handleToggleActivities}
@@ -1871,6 +1916,7 @@ export default function RoomPage() {
             pinned={pinnedMessage}
             canPin={isHost}
             onPin={handleChatPin}
+            disabledReason={!isHost && !policy.allowChat ? 'The host has turned off chat' : undefined}
           />
         )}
         {showPeople && (
@@ -1925,6 +1971,7 @@ export default function RoomPage() {
       </Box>
 
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {isHost && <HostControlsDialog open={hostControlsOpen} onClose={() => setHostControlsOpen(false)} policy={policy} onChange={changePolicy} />}
       {isHost && breakoutOpen && (
         <BreakoutDialog
           open

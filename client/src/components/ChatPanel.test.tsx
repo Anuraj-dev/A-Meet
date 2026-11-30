@@ -1170,3 +1170,15 @@ describe('ChatPanel — reactions and pins', () => {
     expect(screen.queryByRole('button', { name: /pin message/i })).not.toBeInTheDocument();
   });
 });
+
+describe('ChatPanel — chat turned off', () => {
+  it('replaces the composer with the reason', () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <ChatPanel messages={[]} input="" setInput={vi.fn()} onSend={vi.fn()} sending={false} currentUserId="me" onClose={vi.fn()} disabledReason="The host has turned off chat" />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText('The host has turned off chat')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/send a message/i)).not.toBeInTheDocument();
+  });
+});

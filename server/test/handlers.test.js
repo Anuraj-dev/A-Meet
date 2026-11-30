@@ -777,3 +777,27 @@ describe('chat reactions and pins', () => {
     void socket;
   });
 });
+
+describe('host controls: chat', () => {
+  it('when the host turns chat off, participants are refused but the admin can still post', async () => {
+    const { updatePolicy, clearPolicy } = await import('../src/rooms/room-policy.js');
+    updatePolicy(ROOM, { allowChat: false });
+    try {
+      const guest = setup({ ...USER, id: 'user-muted-chat' }, 'sock-g');
+      getUserRoom.mockReturnValue(ROOM);
+      isRoomAdmin.mockReturnValue(false);
+      const denied = vi.fn();
+      guest.handlers['chat-message']({ text: 'hello?' }, denied);
+      await vi.waitFor(() => expect(denied).toHaveBeenCalledWith(expect.objectContaining({ ok: false, code: 'CHAT_DISABLED' })));
+      expect(guest.ioEmits.some((e) => e.event === 'chat-message')).toBe(false);
+
+      const admin = setup({ ...USER, id: 'user-admin-chat' }, 'sock-a');
+      isRoomAdmin.mockReturnValue(true);
+      const ok = vi.fn();
+      admin.handlers['chat-message']({ text: 'admins can talk' }, ok);
+      await vi.waitFor(() => expect(ok).toHaveBeenCalledWith({ ok: true, messageId: expect.any(String) }));
+    } finally {
+      clearPolicy(ROOM);
+    }
+  });
+});

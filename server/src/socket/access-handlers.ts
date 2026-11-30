@@ -9,6 +9,7 @@ import {
 } from '../rooms/room-access.js';
 import type { AuthUser } from '../types.js';
 import { attendanceReport } from '../rooms/attendance.js';
+import { getPolicy, updatePolicy } from '../rooms/room-policy.js';
 
 // Meeting lock + knock-to-join ("ask to join"), Meet-style. Enforced at
 // join-room and at the SFU entry point (mayJoinRoom), so skipping the lobby
@@ -43,6 +44,7 @@ async function notifyAdmins(io: IoLike, roomId: string) {
 
 export async function emitAccessSnapshot(socket: Pick<Socket, 'emit' | 'user'>, roomId: string) {
   socket.emit('room-lock-state', { locked: isLocked(roomId) });
+  socket.emit('room-policy', getPolicy(roomId));
   if (!listKnocks(roomId).length) return;
   if (isRoomAdmin(await loadRoom(roomId), socket.user.id)) socket.emit('knock-pending', listKnocks(roomId));
 }
@@ -94,6 +96,16 @@ export function registerAccessHandlers(io: IoLike, socket: Socket) {
     await notifyAdmins(io, roomId);
     logger.info({ event: 'room.knock', roomId, userId: socket.user.id }, 'asked to join a locked meeting');
     return ack({ ok: true, status: 'waiting' });
+  });
+
+  on('room-policy-set', async (payload, ack) => {
+    const roomId = getUserRoom(socket.id);
+    if (!roomId) return ack({ error: 'Join the meeting first' });
+    if (!isRoomAdmin(await loadRoom(roomId), socket.user.id)) return ack({ error: 'Only the meeting admin can change host controls' });
+    const policy = updatePolicy(roomId, payload);
+    io.to(roomId).emit('room-policy', policy);
+    logger.info({ event: 'room.policy', roomId, userId: socket.user.id, policy }, 'host controls changed');
+    return ack({ ok: true, policy });
   });
 
   on('attendance-report', async (_payload, ack) => {

@@ -1,6 +1,6 @@
 import { useRef, useState, type MouseEventHandler, type ReactNode } from 'react';
 import {
-  Badge, Box, Divider, IconButton, ListItemIcon, ListItemText,
+  Badge, Box, Divider, IconButton, ListItemIcon, ListItemText, ListSubheader,
   Menu, MenuItem, Popover as MuiPopover, Slider, Stack, Tooltip, Typography,
   useMediaQuery,
 } from '@mui/material';
@@ -83,7 +83,11 @@ export interface ControlBarProps {
   showPinToggle?: boolean; pinned?: boolean; onTogglePin?: () => void;
   /** Feature entries injected by the room (activities, tools) into the More menu. */
   moreItems?: MoreMenuItem[];
+  /** Order of More-menu groups (items keep their relative order within a group). */
+  moreGroupOrder?: string[];
   showActivities?: boolean; activitiesBadge?: number; onToggleActivities?: () => void;
+  /** Host controls: when set, the control is disabled and shows this reason. */
+  shareDisabledReason?: string; reactDisabledReason?: string;
 }
 
 export interface MoreMenuItem {
@@ -95,6 +99,8 @@ export interface MoreMenuItem {
   disabled?: boolean;
   /** Keep the menu open after clicking (for in-place toggles). */
   keepOpen?: boolean;
+  /** Section heading; consecutive items with the same group share one. */
+  group?: string;
 }
 
 // One round control button. `variant` drives the Meet-style color states.
@@ -156,10 +162,14 @@ export default function ControlBar({
   micGain = 1, onMicGainChange,
   outputVolume = 1, onOutputVolumeChange,
   showPinToggle = false, pinned = false, onTogglePin,
-  moreItems = [],
+  moreItems: unorderedMoreItems = [],
+  moreGroupOrder = [],
   showActivities = false, activitiesBadge = 0, onToggleActivities,
+  shareDisabledReason, reactDisabledReason,
 }: ControlBarProps) {
   const isMobile = useMediaQuery((t) => t.breakpoints.down('sm'));
+  const rank = (g?: string) => { const i = moreGroupOrder.indexOf(g ?? ''); return i === -1 ? moreGroupOrder.length : i; };
+  const moreItems = [...unorderedMoreItems].sort((a, b) => rank(a.group) - rank(b.group));
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const [audioAnchor, setAudioAnchor] = useState<HTMLElement | null>(null);
   const [layoutAnchor, setLayoutAnchor] = useState<HTMLElement | null>(null);
@@ -251,7 +261,8 @@ export default function ControlBar({
       {/* Screen share — desktop only (getDisplayMedia is unreliable on mobile) */}
       {!isMobile && (
         <CircleButton
-          title={isScreenSharing ? 'Stop presenting' : 'Present now'}
+          title={shareDisabledReason && !isScreenSharing ? shareDisabledReason : isScreenSharing ? 'Stop presenting' : 'Present now'}
+          disabled={Boolean(shareDisabledReason) && !isScreenSharing}
           onClick={onToggleShare}
           variant={isScreenSharing ? 'active' : 'idle'}
           pressed={isScreenSharing}
@@ -262,7 +273,7 @@ export default function ControlBar({
 
       {/* Reactions — desktop inline; on mobile lives in the More menu */}
       {!isMobile && (
-        <CircleButton title="Send a reaction" onClick={(e) => onReact(e.currentTarget)} variant="idle">
+        <CircleButton title={reactDisabledReason ?? 'Send a reaction'} disabled={Boolean(reactDisabledReason)} onClick={(e) => onReact(e.currentTarget)} variant="idle">
           <EmojiEmotionsIcon />
         </CircleButton>
       )}
@@ -463,7 +474,7 @@ export default function ControlBar({
         onClose={closeMore}
         anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
         transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-        slotProps={{ paper: { sx: { mb: 1, minWidth: 220 } } }}
+        slotProps={{ paper: { sx: { mb: 1, minWidth: 240, maxHeight: 'calc(100dvh - 120px)', overflowY: 'auto' } } }}
       >
         {isMobile && (
           <MenuItem onClick={() => { closeMore(); onReact(moreRef.current); }}>
@@ -484,16 +495,24 @@ export default function ControlBar({
           </MenuItem>
         )}
         {isMobile && <Divider />}
-        {moreItems.map((item) => (
-          <MenuItem
-            key={item.key}
-            disabled={item.disabled}
-            onClick={() => { if (!item.keepOpen) closeMore(); item.onClick(); }}
-          >
-            <ListItemIcon>{item.icon}</ListItemIcon>
-            <ListItemText primary={item.label} secondary={item.secondary} />
-          </MenuItem>
-        ))}
+        {moreItems.flatMap((item, i) => {
+          const heading = item.group && item.group !== moreItems[i - 1]?.group ? (
+            <ListSubheader key={`h-${item.group}`} sx={{ lineHeight: '32px', bgcolor: 'inherit', fontWeight: 700, fontSize: 12 }}>
+              {item.group}
+            </ListSubheader>
+          ) : null;
+          const row = (
+            <MenuItem
+              key={item.key}
+              disabled={item.disabled}
+              onClick={() => { if (!item.keepOpen) closeMore(); item.onClick(); }}
+            >
+              <ListItemIcon>{item.icon}</ListItemIcon>
+              <ListItemText primary={item.label} secondary={item.secondary} />
+            </MenuItem>
+          );
+          return heading ? [heading, row] : [row];
+        })}
         {moreItems.length > 0 && <Divider />}
         <MenuItem onClick={() => { closeMore(); onCopyLink(); }}>
           <ListItemIcon><ContentCopyIcon fontSize="small" /></ListItemIcon>

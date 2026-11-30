@@ -144,3 +144,22 @@ describe('attendance report', () => {
     }
   });
 });
+
+describe('host controls', () => {
+  it('the admin changes the room policy and everyone is told; others cannot', async () => {
+    const { clearPolicy } = await import('../src/rooms/room-policy.js');
+    try {
+      const ack = await call(hostSock, 'room-policy-set', { allowScreenShare: false });
+      expect(ack).toEqual({ ok: true, policy: { allowChat: true, allowScreenShare: false, allowReactions: true } });
+      expect(sent(io, ROOM, 'room-policy')).toEqual([{ allowChat: true, allowScreenShare: false, allowReactions: true }]);
+
+      addUser(ROOM, 's-guest', guest);
+      expect((await call(guestSock, 'room-policy-set', { allowChat: false })).error).toMatch(/admin/i);
+
+      await emitAccessSnapshot(guestSock, ROOM);
+      expect(guestSock.emit).toHaveBeenCalledWith('room-policy', expect.objectContaining({ allowScreenShare: false }));
+    } finally {
+      clearPolicy(ROOM);
+    }
+  });
+});

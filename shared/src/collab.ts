@@ -58,7 +58,7 @@ export interface QuestionDto {
 
 export type QuestionAck = SocketAck<{ ok: true; question: QuestionDto }>;
 
-export interface CollabServerToClientEvents extends WbServerToClientEvents, RecordingServerToClientEvents, SummaryServerToClientEvents, AccessServerToClientEvents, BreakoutServerToClientEvents {
+export interface CollabServerToClientEvents extends WbServerToClientEvents, RecordingServerToClientEvents, SummaryServerToClientEvents, AccessServerToClientEvents, BreakoutServerToClientEvents, PolicyServerToClientEvents {
   'poll-snapshot': (polls: PollDto[]) => void;
   'poll-update': (poll: PollDto) => void;
   'qa-snapshot': (questions: QuestionDto[]) => void;
@@ -66,7 +66,7 @@ export interface CollabServerToClientEvents extends WbServerToClientEvents, Reco
   'qa-removed': (payload: { id: string }) => void;
 }
 
-export interface CollabClientToServerEvents extends WbClientToServerEvents, RecordingClientToServerEvents, SummaryClientToServerEvents, AccessClientToServerEvents, BreakoutClientToServerEvents, AttendanceClientToServerEvents {
+export interface CollabClientToServerEvents extends WbClientToServerEvents, RecordingClientToServerEvents, SummaryClientToServerEvents, AccessClientToServerEvents, BreakoutClientToServerEvents, AttendanceClientToServerEvents, PolicyClientToServerEvents {
   'poll-create': (payload: PollCreatePayload, callback: (response: PollAck) => void) => void;
   'poll-vote': (payload: { pollId: string; optionId: string }, callback: (response: PollAck) => void) => void;
   'poll-close': (payload: { pollId: string }, callback: (response: PollAck) => void) => void;
@@ -209,4 +209,13 @@ export interface AttendanceRowDto {
 }
 export interface AttendanceClientToServerEvents {
   'attendance-report': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true; rows: AttendanceRowDto[] }>) => void) => void;
+}
+
+// ---- Host controls -------------------------------------------------------------
+/** What non-admin participants may do. Admins are never restricted. */
+export interface RoomPolicyDto { allowChat: boolean; allowScreenShare: boolean; allowReactions: boolean }
+export const DEFAULT_ROOM_POLICY: RoomPolicyDto = { allowChat: true, allowScreenShare: true, allowReactions: true };
+export interface PolicyServerToClientEvents { 'room-policy': (policy: RoomPolicyDto) => void }
+export interface PolicyClientToServerEvents {
+  'room-policy-set': (payload: Partial<RoomPolicyDto>, callback: (response: SocketAck<{ ok: true; policy: RoomPolicyDto }>) => void) => void;
 }

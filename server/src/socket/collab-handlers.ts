@@ -8,6 +8,7 @@ import { clearSummary } from './summary-handlers.js';
 import { clearAccess } from '../rooms/room-access.js';
 import { clearAttendance } from '../rooms/attendance.js';
 import { clearChatExtras } from './chat-extras.js';
+import { clearPolicy } from '../rooms/room-policy.js';
 import {
   clearPolls, closePoll, createPoll, listPolls, pollForUser, votePoll, type Poll,
 } from './poll-manager.js';
@@ -81,6 +82,7 @@ export function clearCollabState(roomId: string) {
   clearAccess(roomId);
   clearAttendance(roomId);
   clearChatExtras(roomId);
+  clearPolicy(roomId);
 }
 
 export function registerCollabHandlers(io: IoLike, socket: Socket) {

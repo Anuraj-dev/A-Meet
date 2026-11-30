@@ -9,6 +9,7 @@ import { canEnter, isLocked } from '../rooms/room-access.js';
 import { emitBreakoutSnapshot, refreshBreakoutOverview, registerBreakoutHandlers } from './breakout-handlers.js';
 import { recordJoin, recordLeave } from '../rooms/attendance.js';
 import { getPinned, pinMessage, recordMessage, toggleReaction } from './chat-extras.js';
+import { getPolicy } from '../rooms/room-policy.js';
 import {
   cancelCollabExpiry, emitCollabSnapshot, handleCollabSocketLeft, registerCollabHandlers, scheduleCollabExpiry,
 } from './collab-handlers.js';
@@ -179,6 +180,29 @@ export function registerHandlers(io: Server) {
         });
       }
 
+      // Host controls: chat may be turned off for everyone but the admin.
+      if (!getPolicy(roomId).allowChat) {
+        void Room.findOne({ roomId }).select('host admin').lean()
+          .then((room) => isRoomAdmin(room, socket.user.id))
+          .catch(() => false)
+          .then((admin) => {
+            if (admin) deliverChat(roomId, payload, text, callback);
+            else callback?.({ ok: false, code: 'CHAT_DISABLED', message: 'The host has turned off chat.' });
+          });
+        return undefined;
+      }
+      return deliverChat(roomId, payload, text, callback);
+    }, {
+      cost: (payload: unknown) => chatMessageTokenCost(payload),
+      rateLimitAck: (retryAfterMs) => ({
+        ok: false,
+        code: 'RATE_LIMITED',
+        message: 'Rate limit exceeded — slow down and try again.',
+        retryAfterMs,
+      }),
+    }));
+
+    function deliverChat(roomId: string, payload: unknown, text: string, callback?: (response: unknown) => void) {
       const messageId = randomUUID();
       const to = (payload as { to?: unknown }).to;
       if (typeof to === 'string' && to) {
@@ -208,15 +232,7 @@ export function registerHandlers(io: Server) {
       recordMessage(roomId, message, null);
       io.to(roomId).emit('chat-message', message);
       return callback?.({ ok: true, messageId });
-    }, {
-      cost: (payload: unknown) => chatMessageTokenCost(payload),
-      rateLimitAck: (retryAfterMs) => ({
-        ok: false,
-        code: 'RATE_LIMITED',
-        message: 'Rate limit exceeded — slow down and try again.',
-        retryAfterMs,
-      }),
-    }));
+    }
 
     socket.on('chat-react', socketRateLimiter.guard(socket, 'chat', 'chat-react', (payload: unknown) => {
       const roomId = getUserRoom(socket.id);

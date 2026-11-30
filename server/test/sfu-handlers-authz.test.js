@@ -466,3 +466,51 @@ describe('locked meetings at the SFU entry point', () => {
     }
   });
 });
+
+describe('host controls at the SFU', () => {
+  it('refuses a participant\'s screen share when presenting is off, but not the admin\'s', async () => {
+    const { updatePolicy, clearPolicy } = await import('../src/rooms/room-policy.js');
+    updatePolicy(ROOM, { allowScreenShare: false });
+    try {
+      const transport = { produce: vi.fn(async ({ kind, appData }) => ({ id: 'p1', kind, appData, paused: false, on: vi.fn() })) };
+      const guestPeer = { producers: new Map(), transports: new Map([['t1', transport]]) };
+      const { handlers } = setup({ userId: 'guest-user' });
+      await joinRoom(handlers);
+      getPeer.mockReturnValue(guestPeer);
+      getRoom.mockReturnValue({});
+      asNonHost();
+      const cb = vi.fn();
+      await handlers['sfu-produce']({ transportId: 't1', kind: 'video', rtpParameters: {}, appData: { source: 'screen', mediaTag: 'screen' } }, cb);
+      expect(cb).toHaveBeenCalledWith({ error: 'Presenting is turned off by the host' });
+      expect(transport.produce).not.toHaveBeenCalled();
+
+      // Cameras are unaffected.
+      const camCb = vi.fn();
+      await handlers['sfu-produce']({ transportId: 't1', kind: 'video', rtpParameters: {}, appData: { source: 'camera', mediaTag: 'video' } }, camCb);
+      expect(camCb).toHaveBeenCalledWith({ id: 'p1' });
+
+      const admin = setup({ userId: HOST_ID, socketId: 'admin-sock' });
+      await joinRoom(admin.handlers);
+      asHost();
+      const adminCb = vi.fn();
+      await admin.handlers['sfu-produce']({ transportId: 't1', kind: 'video', rtpParameters: {}, appData: { source: 'screen', mediaTag: 'screen' } }, adminCb);
+      expect(adminCb).toHaveBeenCalledWith({ id: 'p1' });
+    } finally {
+      clearPolicy(ROOM);
+    }
+  });
+
+  it('drops a participant\'s reaction when reactions are off', async () => {
+    const { updatePolicy, clearPolicy } = await import('../src/rooms/room-policy.js');
+    updatePolicy(ROOM, { allowReactions: false });
+    try {
+      const { handlers, ioEmits } = setup({ userId: 'guest-user' });
+      await joinRoom(handlers);
+      asNonHost();
+      await handlers['sfu-reaction']({ emoji: '👍' });
+      expect(ioEmits.some((e) => e.event === 'sfu-reaction')).toBe(false);
+    } finally {
+      clearPolicy(ROOM);
+    }
+  });
+});

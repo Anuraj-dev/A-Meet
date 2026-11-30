@@ -277,6 +277,8 @@ interface ChatPanelProps {
   /** Meeting admin: may pin/unpin public messages. */
   canPin?: boolean;
   onPin?: (messageId: string | null) => void;
+  /** Host turned chat off: show this instead of the composer. */
+  disabledReason?: string;
 }
 
 type CopyFeedback = { key: string; status: 'copied' | 'failed' };
@@ -314,7 +316,7 @@ function messageKey(msg: ChatMessage): string {
 export default function ChatPanel({
   messages, input, setInput, onSend, sendError, sending, currentUserId, onClose,
   recipients = [], recipientId = null, onRecipientChange,
-  onReact, pinned = null, canPin = false, onPin,
+  onReact, pinned = null, canPin = false, onPin, disabledReason,
 }: ChatPanelProps) {
   const [reactAnchor, setReactAnchor] = useState<{ el: HTMLElement; messageId: string } | null>(null);
   const recipient = recipients.find((r) => r.id === recipientId) ?? null;
@@ -717,6 +719,11 @@ export default function ChatPanel({
       </Popover>
 
       {/* Composer */}
+      {disabledReason ? (
+        <Box sx={{ px: 2, py: 2, borderTop: '1px solid', borderColor: 'divider', textAlign: 'center' }}>
+          <Typography variant="body2" color="text.secondary">{disabledReason}</Typography>
+        </Box>
+      ) : (
       <Box component="form" onSubmit={handleSubmit} sx={{ px: 2, py: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
         {onRecipientChange && recipients.length > 0 && (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
@@ -768,6 +775,7 @@ export default function ChatPanel({
           </Typography>
         )}
       </Box>
+      )}
     </Box>
   );
 
