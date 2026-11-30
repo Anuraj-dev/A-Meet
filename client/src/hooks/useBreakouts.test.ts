@@ -3,14 +3,24 @@ import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { useBreakouts } from './useBreakouts';
 
-function makeSocket(ack: any = { ok: true }) {
+// `lost` simulates an acknowledgement that never arrives: socket.io's
+// timeout() then calls back with an error instead of a response.
+function makeSocket(ack: any = { ok: true }, { lost = false } = {}) {
   const handlers: Record<string, Array<(p: any) => void>> = {};
-  return {
+  const socket = {
     on: vi.fn((e: string, fn: any) => { (handlers[e] ||= []).push(fn); }),
     off: vi.fn((e: string, fn: any) => { handlers[e] = (handlers[e] || []).filter((h) => h !== fn); }),
     emit: vi.fn((_e: string, _p: any, cb?: any) => cb?.(ack)),
+    timeout: vi.fn(() => ({
+      emit: (e: string, p: any, cb: any) => {
+        socket.emit(e, p, () => {});
+        if (lost) cb(new Error('operation has timed out'));
+        else cb(null, ack);
+      },
+    })),
     fire(e: string, p: any) { (handlers[e] || []).forEach((fn) => fn(p)); },
   };
+  return socket;
 }
 
 function setup(socket = makeSocket()) {
@@ -62,5 +72,15 @@ describe('useBreakouts', () => {
     let err: string | null = null;
     await act(async () => { err = await result.current.open(2); });
     expect(err).toMatch(/admin/);
+  });
+
+  it('returns a retryable error when the server never acknowledges an action', async () => {
+    const { result, socket } = setup(makeSocket(undefined, { lost: true }));
+    let errs: Array<string | null> = [];
+    await act(async () => {
+      errs = [await result.current.open(2), await result.current.broadcast('hi'), await result.current.close()];
+    });
+    expect(socket.timeout).toHaveBeenCalledTimes(3);
+    for (const err of errs) expect(err).toMatch(/try again/i);
   });
 });

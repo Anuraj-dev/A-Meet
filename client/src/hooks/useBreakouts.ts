@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { BreakoutStateDto } from '@a-meet/contracts';
 import type { AppSocket } from '../services/socket';
 
+const ACK_TIMEOUT_MS = 8000;
+const NO_RESPONSE = "The server didn't respond. Please try again.";
+
 interface MediaSnapshot { audioOn: boolean; videoOn: boolean; videoDeviceId?: string; audioDeviceId?: string }
 interface Options {
   navigate: (to: string, opts: { state: Record<string, unknown> }) => void;
@@ -50,10 +53,13 @@ export function useBreakouts(socket: AppSocket, { navigate, onMessage, media }: 
     };
   }, [socket, media]);
 
+  // A lost acknowledgement (dropped connection, rate-limited event) resolves
+  // to an error after a timeout, so callers never stay busy forever.
   const request = useCallback(<P,>(event: 'breakout-open' | 'breakout-broadcast' | 'breakout-close', payload: P) =>
     new Promise<string | null>((resolve) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (socket.emit as any)(event, payload, (response: { error?: string } | undefined) => resolve(response?.error ?? null));
+      (socket.timeout(ACK_TIMEOUT_MS).emit as any)(event, payload, (err: unknown, response: { error?: string } | undefined) =>
+        resolve(err ? NO_RESPONSE : response?.error ?? null));
     }), [socket]);
 
   return {
