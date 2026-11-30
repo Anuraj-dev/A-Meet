@@ -35,6 +35,7 @@ vi.mock('../src/transcription/meeting-transcription.js', () => ({
 vi.mock('../src/socket/collab-handlers.js', () => ({
   registerCollabHandlers: vi.fn(),
   emitCollabSnapshot: vi.fn(),
+  handleCollabSocketLeft: vi.fn(),
   scheduleCollabExpiry: vi.fn(),
   cancelCollabExpiry: vi.fn(),
 }));
@@ -46,7 +47,7 @@ import { registerHandlers } from '../src/socket/handlers.js';
 import { registerWebrtcHandlers } from '../src/socket/webrtc.js';
 import { registerSfuHandlers } from '../src/socket/sfu-handlers.js';
 import {
-  registerCollabHandlers, emitCollabSnapshot, scheduleCollabExpiry, cancelCollabExpiry,
+  registerCollabHandlers, emitCollabSnapshot, scheduleCollabExpiry, cancelCollabExpiry, handleCollabSocketLeft,
 } from '../src/socket/collab-handlers.js';
 // The REAL limiter — handlers.test.js deliberately does not mock it, so the
 // chat guard these tests exercise is the production one, wired with production
@@ -191,6 +192,7 @@ describe('join-room', () => {
     handlers['leave-room']();
 
     expect(scheduleCollabExpiry).toHaveBeenCalledWith(ROOM);
+    expect(handleCollabSocketLeft).toHaveBeenCalledWith(expect.anything(), ROOM, 'sock-1');
   });
 
   it('emits user-joined to peers (tagged with the socketId) when the user was not already present', () => {

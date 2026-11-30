@@ -43,16 +43,36 @@ function fanOutQuestion(io: IoLike, roomId: string, q: Question) {
   }
 }
 
+// roomId → socketId → recorder identity
+const recorders = new Map<string, Map<string, { id: string; name: string }>>();
+
+function recordersPayload(roomId: string) {
+  // One entry per person even if they record from two tabs.
+  const byUser = new Map<string, { id: string; name: string }>();
+  for (const r of recorders.get(roomId)?.values() ?? []) byUser.set(r.id, r);
+  return { recorders: [...byUser.values()] };
+}
+
+/** Call when a socket leaves its room (intentional leave or disconnect). */
+export function handleCollabSocketLeft(io: IoLike, roomId: string, socketId: string) {
+  const room = recorders.get(roomId);
+  if (!room?.delete(socketId)) return;
+  if (!room.size) recorders.delete(roomId);
+  io.to(roomId).emit('recording-update', recordersPayload(roomId));
+}
+
 export function emitCollabSnapshot(socket: Pick<Socket, 'emit' | 'user'>, roomId: string) {
   socket.emit('poll-snapshot', listPolls(roomId).map((p) => pollForUser(p, socket.user.id)));
   socket.emit('qa-snapshot', listQuestions(roomId).map((q) => questionForUser(q, socket.user.id)));
   socket.emit('wb-snapshot', getBoard(roomId));
+  socket.emit('recording-update', recordersPayload(roomId));
 }
 
 export function clearCollabState(roomId: string) {
   clearPolls(roomId);
   clearQuestions(roomId);
   resetBoard(roomId);
+  recorders.delete(roomId);
 }
 
 export function registerCollabHandlers(io: IoLike, socket: Socket) {
@@ -119,6 +139,16 @@ export function registerCollabHandlers(io: IoLike, socket: Socket) {
     if ('error' in result) return ack(result);
     io.to(roomId).emit('qa-removed', { id: id as string });
     return ack({ ok: true });
+  });
+
+  on('recording-state', (roomId, payload) => {
+    const recording = Boolean((payload as { recording?: unknown } | undefined)?.recording);
+    const room = recorders.get(roomId) ?? new Map();
+    if (recording) room.set(socket.id, { id: socket.user.id, name: socket.user.name });
+    else room.delete(socket.id);
+    if (room.size) recorders.set(roomId, room); else recorders.delete(roomId);
+    io.to(roomId).emit('recording-update', recordersPayload(roomId));
+    logger.info({ event: recording ? 'recording.started' : 'recording.stopped', roomId, userId: socket.user.id }, 'local recording state');
   });
 
   // ---- Whiteboard ----

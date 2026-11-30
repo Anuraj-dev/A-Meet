@@ -2,7 +2,7 @@ import { addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom, getRoomSt
 import { registerWebrtcHandlers } from './webrtc.js';
 import { registerSfuHandlers } from './sfu-handlers.js';
 import {
-  cancelCollabExpiry, emitCollabSnapshot, registerCollabHandlers, scheduleCollabExpiry,
+  cancelCollabExpiry, emitCollabSnapshot, handleCollabSocketLeft, registerCollabHandlers, scheduleCollabExpiry,
 } from './collab-handlers.js';
 import { Room } from '../models/Room.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
@@ -113,6 +113,7 @@ export function registerHandlers(io: Server) {
       clearTimeout(pendingLeaves.get(key));
       pendingLeaves.delete(key);
       socket.leave(roomId);
+      handleCollabSocketLeft(io, roomId, socket.id);
       logger.info({ event: 'room.left', roomId, socketId: socket.id, userId: user?.id }, 'user left room');
       if (!isUserInRoom(roomId, user.id)) {
         socket.to(roomId).emit('user-left', user);
@@ -230,6 +231,7 @@ export function registerHandlers(io: Server) {
       const result = removeUser(socket.id);
       if (!result) return;
       const { roomId, user } = result;
+      handleCollabSocketLeft(io, roomId, socket.id);
       // Another socket for the same user (a second tab) is still here — nothing left.
       if (isUserInRoom(roomId, user.id)) return;
 

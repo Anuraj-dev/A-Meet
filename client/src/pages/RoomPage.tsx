@@ -10,6 +10,8 @@ import {
   ContentCopy as ContentCopyIcon,
   Keyboard as KeyboardIcon,
   Draw as WhiteboardIcon,
+  FiberManualRecord as RecordIcon,
+  StopCircle as StopRecordIcon,
   NavigateBefore as NavigateBeforeIcon,
   NavigateNext as NavigateNextIcon,
   PeopleAlt as PeopleAltIcon,
@@ -29,6 +31,7 @@ import { useScreenShare } from '../hooks/useScreenShare';
 import { useCallShortcuts } from '../hooks/useCallShortcuts';
 import { useCollab } from '../hooks/useCollab';
 import { formatDuration, useTalkTime } from '../hooks/useTalkTime';
+import { useRecorder } from '../hooks/useRecorder';
 import ActivitiesPanel from '../components/ActivitiesPanel';
 import { useWhiteboard } from '../hooks/useWhiteboard';
 import WhiteboardBoard from '../components/WhiteboardBoard';
@@ -277,6 +280,37 @@ export default function RoomPage() {
     activeSpeaker, socketConnected, mediaRecovery, retryMedia, permissionDenied, rtcStats,
   } = useMediasoup(roomId, devices);
   const talkTime = useTalkTime(activeSpeaker);
+
+  // Local recording + room-wide "who is recording" transparency.
+  const [recorders, setRecorders] = useState<Array<{ id: string; name: string }>>([]);
+  const recordersRef = useRef<Array<{ id: string; name: string }>>([]);
+  useEffect(() => {
+    const onRecording = ({ recorders: list }: { recorders: Array<{ id: string; name: string }> }) => {
+      const prev = recordersRef.current;
+      list
+        .filter((r) => r.id !== userIdRef.current && !prev.some((p) => p.id === r.id))
+        .forEach((r) => pushNote({ kind: 'event', variant: 'info', text: `${r.name} started recording this meeting` }));
+      recordersRef.current = list;
+      setRecorders(list);
+    };
+    socket.on('recording-update', onRecording);
+    return () => { socket.off('recording-update', onRecording); };
+  }, [pushNote]);
+  const recorder = useRecorder({
+    micTrack: localStream?.getAudioTracks()[0] ?? null,
+    fileBase: roomId,
+    onStateChange: (recording) => socket.emit('recording-state', { recording }),
+  });
+  const handleToggleRecording = async () => {
+    if (recorder.recording) {
+      recorder.stop();
+      pushNote({ kind: 'event', variant: 'info', text: 'Recording saved to your downloads' });
+      return;
+    }
+    pushNote({ kind: 'event', variant: 'info', text: 'Pick "This tab" and keep "Share tab audio" on to record everyone' });
+    const err = await recorder.start();
+    if (err) pushNote({ kind: 'event', variant: 'info', text: err });
+  };
 
   const sendTranscriptAudio = useCallback((audio: ArrayBuffer) => {
     socket.emit('transcript-audio', audio);
@@ -661,6 +695,13 @@ export default function RoomPage() {
   };
 
   const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
+    ...(recorder.supported && !isMobile ? [{
+      key: 'record',
+      label: recorder.recording ? 'Stop recording' : 'Record meeting',
+      secondary: recorder.recording ? undefined : 'Saved to your device',
+      icon: recorder.recording ? <StopRecordIcon fontSize="small" color="error" /> : <RecordIcon fontSize="small" />,
+      onClick: () => { void handleToggleRecording(); },
+    }] : []),
     {
       key: 'whiteboard',
       label: !wbState.active ? 'Start a whiteboard' : showWhiteboard ? 'Hide whiteboard' : 'Show whiteboard',
@@ -1437,6 +1478,21 @@ export default function RoomPage() {
                     '&:hover': { bgcolor: 'error.dark' },
                   }}
                 />
+              )}
+              {recorders.length > 0 && (
+                <Tooltip title={`Recording: ${recorders.map((r) => r.name).join(', ')}${recorder.recording ? ' — click to stop yours' : ''}`}>
+                  <Chip
+                    icon={<RecordIcon sx={{ fontSize: 12 }} />}
+                    label={recorder.recording && recorder.startedAt ? <MeetingTimer component="span" startedAt={recorder.startedAt} variant="caption" sx={{ fontWeight: 700 }} /> : 'REC'}
+                    size="small"
+                    aria-label={recorder.recording ? 'You are recording — stop recording' : 'This meeting is being recorded'}
+                    onClick={recorder.recording ? () => { void handleToggleRecording(); } : undefined}
+                    sx={{
+                      height: 26, color: '#fff', bgcolor: 'rgba(220,38,38,0.9)', fontWeight: 700,
+                      '& .MuiChip-icon': { color: '#fff', animation: 'blink 1.6s ease-in-out infinite' },
+                    }}
+                  />
+                </Tooltip>
               )}
               {transcriptState.active && (
                 <Chip

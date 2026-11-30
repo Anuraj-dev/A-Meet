@@ -9,7 +9,7 @@ vi.mock('../src/config/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
 }));
 
-import { registerCollabHandlers, emitCollabSnapshot, clearCollabState } from '../src/socket/collab-handlers.js';
+import { registerCollabHandlers, emitCollabSnapshot, clearCollabState, handleCollabSocketLeft } from '../src/socket/collab-handlers.js';
 import { addUser, removeUser } from '../src/socket/room-manager.js';
 import { Room } from '../src/models/Room.js';
 import { isRoomAdmin } from '../src/rooms/room-admin.js';
@@ -184,5 +184,25 @@ describe('whiteboard over sockets', () => {
     const [payload] = aliceSock.emit.mock.calls.find(([e]) => e === 'wb-snapshot').slice(1);
     expect(payload.state.active).toBe(true);
     expect(payload.strokes.map((x) => x.id)).toEqual(['st-1']);
+  });
+});
+
+describe('recording presence', () => {
+  it('announces recorders to the room and includes them in the snapshot', () => {
+    bobSock.handlers['recording-state']({ recording: true });
+    expect(sentTo(ROOM, 'recording-update').at(-1)).toEqual({ recorders: [{ id: 'u-bob', name: 'Bob' }] });
+
+    emitCollabSnapshot(aliceSock, ROOM);
+    const [payload] = aliceSock.emit.mock.calls.find(([e]) => e === 'recording-update').slice(1);
+    expect(payload.recorders).toHaveLength(1);
+
+    bobSock.handlers['recording-state']({ recording: false });
+    expect(sentTo(ROOM, 'recording-update').at(-1)).toEqual({ recorders: [] });
+  });
+
+  it('a recorder who leaves stops counting as recording', () => {
+    bobSock.handlers['recording-state']({ recording: true });
+    handleCollabSocketLeft(io, ROOM, 's-bob');
+    expect(sentTo(ROOM, 'recording-update').at(-1)).toEqual({ recorders: [] });
   });
 });

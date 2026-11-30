@@ -58,7 +58,7 @@ export interface QuestionDto {
 
 export type QuestionAck = SocketAck<{ ok: true; question: QuestionDto }>;
 
-export interface CollabServerToClientEvents extends WbServerToClientEvents {
+export interface CollabServerToClientEvents extends WbServerToClientEvents, RecordingServerToClientEvents {
   'poll-snapshot': (polls: PollDto[]) => void;
   'poll-update': (poll: PollDto) => void;
   'qa-snapshot': (questions: QuestionDto[]) => void;
@@ -66,7 +66,7 @@ export interface CollabServerToClientEvents extends WbServerToClientEvents {
   'qa-removed': (payload: { id: string }) => void;
 }
 
-export interface CollabClientToServerEvents extends WbClientToServerEvents {
+export interface CollabClientToServerEvents extends WbClientToServerEvents, RecordingClientToServerEvents {
   'poll-create': (payload: PollCreatePayload, callback: (response: PollAck) => void) => void;
   'poll-vote': (payload: { pollId: string; optionId: string }, callback: (response: PollAck) => void) => void;
   'poll-close': (payload: { pollId: string }, callback: (response: PollAck) => void) => void;
@@ -123,4 +123,16 @@ export interface WbClientToServerEvents {
   'wb-draw': (chunk: WbStrokeChunk) => void;
   'wb-undo': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true }>) => void) => void;
   'wb-clear': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true }>) => void) => void;
+}
+
+// ---- Recording presence ----------------------------------------------------
+// Recording happens locally in the recorder's browser; the server only tells
+// everyone who is recording so nobody is recorded without knowing.
+export interface RecordingStatePayload { recorders: Array<{ id: string; name: string }> }
+
+export interface RecordingServerToClientEvents {
+  'recording-update': (payload: RecordingStatePayload) => void;
+}
+export interface RecordingClientToServerEvents {
+  'recording-state': (payload: { recording: boolean }) => void;
 }

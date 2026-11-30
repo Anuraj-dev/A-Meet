@@ -126,3 +126,22 @@ test('the header shows a ticking meeting duration', async ({ browser }) => {
   await expect(pageB.getByLabel('Meeting duration')).toHaveText(/^\d+:\d{2}$/);
   await close();
 });
+
+test('recording: the other peer is told, and stopping saves a video file', async ({ browser }) => {
+  const { pageA, pageB, close } = await joinedPair(browser);
+  await pageA.getByRole('button', { name: 'More options' }).click();
+  await pageA.getByRole('menuitem', { name: /Record meeting/ }).click();
+
+  await expect(pageB.getByLabel('This meeting is being recorded')).toBeVisible({ timeout: 15_000 });
+  await expect(pageB.getByText(`${userA.name} started recording this meeting`)).toBeVisible();
+  const own = pageA.getByLabel('You are recording — stop recording');
+  await expect(own).toBeVisible();
+  await pageA.waitForTimeout(1500);
+
+  const download = pageA.waitForEvent('download');
+  await own.click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^a-meet-.*\.(webm|mp4)$/);
+  await expect(pageB.getByLabel('This meeting is being recorded')).toBeHidden({ timeout: 15_000 });
+  await close();
+});
