@@ -58,7 +58,7 @@ export interface QuestionDto {
 
 export type QuestionAck = SocketAck<{ ok: true; question: QuestionDto }>;
 
-export interface CollabServerToClientEvents extends WbServerToClientEvents, RecordingServerToClientEvents {
+export interface CollabServerToClientEvents extends WbServerToClientEvents, RecordingServerToClientEvents, SummaryServerToClientEvents {
   'poll-snapshot': (polls: PollDto[]) => void;
   'poll-update': (poll: PollDto) => void;
   'qa-snapshot': (questions: QuestionDto[]) => void;
@@ -66,7 +66,7 @@ export interface CollabServerToClientEvents extends WbServerToClientEvents, Reco
   'qa-removed': (payload: { id: string }) => void;
 }
 
-export interface CollabClientToServerEvents extends WbClientToServerEvents, RecordingClientToServerEvents {
+export interface CollabClientToServerEvents extends WbClientToServerEvents, RecordingClientToServerEvents, SummaryClientToServerEvents {
   'poll-create': (payload: PollCreatePayload, callback: (response: PollAck) => void) => void;
   'poll-vote': (payload: { pollId: string; optionId: string }, callback: (response: PollAck) => void) => void;
   'poll-close': (payload: { pollId: string }, callback: (response: PollAck) => void) => void;
@@ -135,4 +135,23 @@ export interface RecordingServerToClientEvents {
 }
 export interface RecordingClientToServerEvents {
   'recording-state': (payload: { recording: boolean }) => void;
+}
+
+// ---- AI meeting notes --------------------------------------------------------
+export interface MeetingSummaryDto {
+  summary: string;
+  keyPoints: string[];
+  decisions: string[];
+  actionItems: Array<{ owner: string | null; task: string }>;
+  generatedAt: number;
+  /** Transcript entries covered — lets clients show "N new lines since". */
+  entryCount: number;
+  generatedBy: string;
+}
+
+export interface SummaryServerToClientEvents {
+  'transcript-summary': (summary: MeetingSummaryDto) => void;
+}
+export interface SummaryClientToServerEvents {
+  'transcript-summarize': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true; summary: MeetingSummaryDto }>) => void) => void;
 }

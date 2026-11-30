@@ -39,6 +39,10 @@ vi.mock('../src/socket/collab-handlers.js', () => ({
   scheduleCollabExpiry: vi.fn(),
   cancelCollabExpiry: vi.fn(),
 }));
+vi.mock('../src/socket/summary-handlers.js', () => ({
+  registerSummaryHandlers: vi.fn(),
+  emitSummarySnapshot: vi.fn(),
+}));
 vi.mock('../src/config/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
 }));
@@ -46,6 +50,7 @@ vi.mock('../src/config/logger.js', () => ({
 import { registerHandlers } from '../src/socket/handlers.js';
 import { registerWebrtcHandlers } from '../src/socket/webrtc.js';
 import { registerSfuHandlers } from '../src/socket/sfu-handlers.js';
+import { registerSummaryHandlers, emitSummarySnapshot } from '../src/socket/summary-handlers.js';
 import {
   registerCollabHandlers, emitCollabSnapshot, scheduleCollabExpiry, cancelCollabExpiry, handleCollabSocketLeft,
 } from '../src/socket/collab-handlers.js';
@@ -148,6 +153,7 @@ describe('registerHandlers — connection wiring', () => {
   it('registers the polls / Q&A handlers for each socket', () => {
     const { io } = setup();
     expect(registerCollabHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
+    expect(registerSummaryHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
   });
 });
 
@@ -180,6 +186,7 @@ describe('join-room', () => {
     expect(socketEmits.some((e) => e.event === 'room-users')).toBe(true);
     expect(socketEmits.some((e) => e.event === 'transcript-snapshot')).toBe(true);
     expect(emitCollabSnapshot).toHaveBeenCalledWith(socket, ROOM);
+    expect(emitSummarySnapshot).toHaveBeenCalledWith(socket, ROOM);
     expect(socketEmits).toContainEqual({ event: 'meeting-clock', payload: { startedAt: 1234 } });
     expect(cancelCollabExpiry).toHaveBeenCalledWith(ROOM);
   });

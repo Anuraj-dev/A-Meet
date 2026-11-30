@@ -1,6 +1,7 @@
 import { addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom, getRoomStartedAt } from './room-manager.js';
 import { registerWebrtcHandlers } from './webrtc.js';
 import { registerSfuHandlers } from './sfu-handlers.js';
+import { emitSummarySnapshot, registerSummaryHandlers } from './summary-handlers.js';
 import {
   cancelCollabExpiry, emitCollabSnapshot, handleCollabSocketLeft, registerCollabHandlers, scheduleCollabExpiry,
 } from './collab-handlers.js';
@@ -60,6 +61,7 @@ export function registerHandlers(io: Server) {
     registerWebrtcHandlers(io, socket);
     registerSfuHandlers(io, socket);
     registerCollabHandlers(io, socket);
+    registerSummaryHandlers(io, socket);
 
     socket.on('join-room', socketRateLimiter.guard(socket, 'signaling', 'join-room', (roomId) => {
       if (!roomId || typeof roomId !== 'string') return;
@@ -87,6 +89,7 @@ export function registerHandlers(io: Server) {
         configured: transcriptionConfigured(),
       });
       emitCollabSnapshot(socket, roomId);
+      emitSummarySnapshot(socket, roomId);
       socket.emit('meeting-clock', { startedAt: getRoomStartedAt(roomId) ?? Date.now() });
       if (!alreadyPresent && !rejoinedInGrace) {
         // Tag the join with the socketId so peers can target this socket for host
