@@ -112,10 +112,12 @@ export function registerAccessHandlers(io: IoLike, socket: Socket) {
     if (canEnter(roomId, socket.user.id, isRoomAdmin(room, socket.user.id))) return ack({ ok: true, status: 'admitted' });
     const previous = addKnock(roomId, socket.id, socket.user);
     const requestId = findKnock(socket.id)!.requestId;
+    // Acknowledge before the admin lookups: an unlock during them sends a
+    // knock-result the guest can only match once it knows its request id.
+    ack({ ok: true, status: 'waiting', requestId });
+    logger.info({ event: 'room.knock', roomId, userId: socket.user.id }, 'asked to join a locked meeting');
     if (previous && previous !== roomId) await notifyAdmins(io, previous);
     await notifyAdmins(io, roomId);
-    logger.info({ event: 'room.knock', roomId, userId: socket.user.id }, 'asked to join a locked meeting');
-    return ack({ ok: true, status: 'waiting', requestId });
   });
 
   on('room-policy-set', async (payload, ack) => {

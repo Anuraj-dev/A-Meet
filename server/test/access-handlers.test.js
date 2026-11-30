@@ -74,8 +74,9 @@ describe('knocking', () => {
     await call(hostSock, 'room-lock', { locked: true });
     expect(await call(guestSock, 'knock', { roomId: ROOM })).toEqual({ ok: true, status: 'waiting', requestId: requestOf('s-guest') });
     expect(requestOf('s-guest')).toEqual(expect.any(String));
-    const pending = sent(io, 's-host', 'knock-pending').at(-1);
-    expect(pending).toEqual([expect.objectContaining({ socketId: 's-guest', requestId: requestOf('s-guest'), user: expect.objectContaining({ name: 'Gus' }) })]);
+    await vi.waitFor(() => expect(sent(io, 's-host', 'knock-pending').at(-1)).toEqual([
+      expect.objectContaining({ socketId: 's-guest', requestId: requestOf('s-guest'), user: expect.objectContaining({ name: 'Gus' }) }),
+    ]));
   });
 
   it('the admin admits: guest is told and may now join', async () => {
@@ -142,7 +143,22 @@ describe('one knock per socket', () => {
     expect(listKnocks(ROOM)).toEqual([]);
     expect(listKnocks(ROOM2)).toEqual([expect.objectContaining({ socketId: 's-guest' })]);
     // The first meeting's admins see the request disappear.
-    expect(sent(io, 's-host', 'knock-pending').at(-1)).toEqual([]);
+    await vi.waitFor(() => expect(sent(io, 's-host', 'knock-pending').at(-1)).toEqual([]));
+  });
+
+  it('acknowledges a waiting request before telling the admins, so an unlock in between reaches the guest', async () => {
+    let release;
+    vi.mocked(Room.findOne)
+      .mockReturnValueOnce({ select: () => ({ lean: async () => ({ admin: 'u-host', active: true }) }) })
+      .mockReturnValueOnce({ select: () => ({ lean: () => new Promise((resolve) => {
+        release = () => resolve({ admin: 'u-host', active: true });
+      }) }) });
+    let ack;
+    guestSock.handlers.knock({ roomId: ROOM }, (a) => { ack = a; });
+    // The admin notification lookup is now held open.
+    await vi.waitFor(() => expect(release).toBeDefined());
+    expect(ack).toEqual({ ok: true, status: 'waiting', requestId: requestOf('s-guest') });
+    release();
   });
 
   it('a socket that disconnects during the room lookup leaves no knock behind', async () => {
