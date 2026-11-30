@@ -67,6 +67,7 @@ import BreakoutDialog from '../components/BreakoutDialog';
 import CommandPalette, { type PaletteCommand } from '../components/CommandPalette';
 import { useBreakouts } from '../hooks/useBreakouts';
 import { useChatAudience } from '../hooks/useChatAudience';
+import { useDeferredAction } from '../hooks/useDeferredAction';
 import { downloadAttendance } from '../utils/attendance-csv';
 import { useConnectionQuality } from '../hooks/useConnectionQuality';
 import ConnectionBars from '../components/ConnectionBars';
@@ -224,6 +225,7 @@ export default function RoomPage() {
   const [controlsVisible, setControlsVisible] = useState(true);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [meetingEndedSnack, setMeetingEndedSnack] = useState(false);
+  const endedRedirect = useDeferredAction();
   const [soundEnabled, setSoundEnabled] = useState(() => isSoundEnabled());
   const [soundVolume, setSoundVolumeState] = useState(() => getSoundVolume());
   const [soundCategories, setSoundCategories] = useState(
@@ -742,7 +744,7 @@ export default function RoomPage() {
     });
     socket.on('sfu-meeting-ended', () => {
       setMeetingEndedSnack(true);
-      setTimeout(() => navigate(`/left/${roomId}`, { replace: true, state: { reason: 'ended' } }), 1500);
+      endedRedirect.schedule(() => navigate(`/left/${roomId}`, { replace: true, state: { reason: 'ended' } }), 1500);
     });
     // The `sfu-reaction` subscription lives in the useReactions hook.
     // Separate listener purely for the raise-hand cue (peers only; server
@@ -762,6 +764,7 @@ export default function RoomPage() {
       socket.off('transcript-segment');
       socket.off('transcript-contributor-state');
       socket.off('sfu-meeting-ended');
+      endedRedirect.cancel();
       socket.off('sfu-hand-raise-update', onPeerHandRaise);
       // Announce an intentional leave so peers see it instantly (this cleanup
       // runs on in-app navigation away — the "Leave call" button — not on a
