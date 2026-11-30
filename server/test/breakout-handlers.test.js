@@ -9,7 +9,7 @@ import { addUser, removeUser } from '../src/socket/room-manager.js';
 import { clearBreakouts, getBreakouts } from '../src/rooms/breakout-manager.js';
 import { Room } from '../src/models/Room.js';
 import { createUniqueRoom } from '../src/controllers/room.controller.js';
-import { forgetEnded, isMeetingEnded } from '../src/rooms/ended-meetings.js';
+import { forgetEnded, isMeetingEnded, markMeetingEnded } from '../src/rooms/ended-meetings.js';
 import { socketRateLimiter } from '../src/socket/rate-limit.js';
 import { env } from '../src/config/env.js';
 
@@ -123,6 +123,30 @@ describe('opening breakout rooms safely', () => {
     expect(getBreakouts(MAIN)).toBeNull();
 
     expect((await call(hostSock, 'breakout-open', { count: 1 })).ok).toBe(true);
+  });
+
+  it('a meeting that ends while its breakout rooms are being created gets no breakout session', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    vi.mocked(createUniqueRoom).mockImplementation(async (fields) => {
+      await gate;
+      return { roomId: `brk-room-${String(++created).padStart(3, '0')}`, ...fields };
+    });
+    const opening = call(hostSock, 'breakout-open', { count: 2 });
+    markMeetingEnded(MAIN);
+    release();
+    try {
+      expect((await opening).error).toMatch(/ended/i);
+      expect(getBreakouts(MAIN)).toBeNull();
+      expect(sent(io, 'breakout-assigned')).toHaveLength(0);
+      // Every child room it created is deactivated and marked ended.
+      const made = (await Promise.all(vi.mocked(createUniqueRoom).mock.results.map((r) => r.value))).map((d) => d.roomId);
+      expect(made.length).toBeGreaterThan(0);
+      expect(Room.updateMany).toHaveBeenCalledWith({ roomId: { $in: made } }, { $set: { active: false } });
+      made.forEach((id) => expect(isMeetingEnded(id)).toBe(true));
+    } finally {
+      forgetEnded(MAIN); forgetEnded('brk-room-001'); forgetEnded('brk-room-002');
+    }
   });
 
   it('a 200-character meeting title still yields valid child titles', async () => {

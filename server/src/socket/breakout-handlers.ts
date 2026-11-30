@@ -2,7 +2,7 @@ import type { Server, Socket } from 'socket.io';
 import { BREAKOUT_LIMITS, type BreakoutStateDto } from '@a-meet/contracts';
 import { Room } from '../models/Room.js';
 import { createUniqueRoom } from '../controllers/room.controller.js';
-import { markMeetingEnded } from '../rooms/ended-meetings.js';
+import { isMeetingEnded, markMeetingEnded } from '../rooms/ended-meetings.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
 import { logger } from '../config/logger.js';
 import { getRoomSockets, getRoomUsers, getUserRoom } from './room-manager.js';
@@ -146,6 +146,8 @@ export function registerBreakoutHandlers(io: IoLike, socket: Socket) {
         });
         if (!doc) return ack({ error: 'Could not create breakout rooms' });
         rooms.push({ roomId: doc.roomId as string, name: `Room ${i + 1}` });
+        // The meeting can end during these awaits; then the rooms are rolled back.
+        if (isMeetingEnded(parentRoomId)) return ack({ error: 'The meeting has ended' });
       }
       opened = true;
     } finally {
