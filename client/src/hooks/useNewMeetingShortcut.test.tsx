@@ -1,5 +1,5 @@
-import { renderHook } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { act, render, renderHook, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { useNewMeetingShortcut } from './useNewMeetingShortcut';
@@ -26,5 +26,30 @@ describe('useNewMeetingShortcut', () => {
     const start = vi.fn();
     renderHook(() => useNewMeetingShortcut(true, start), { wrapper: at('/') });
     expect(start).not.toHaveBeenCalled();
+  });
+
+  it('does not start another meeting when the user goes Back from the room it created', () => {
+    const start = vi.fn();
+    let nav: NavigateFunction = () => {};
+    function Landing() {
+      nav = useNavigate();
+      useNewMeetingShortcut(true, () => { start(); nav('/room/abc'); });
+      return <p>landing {useLocation().search}</p>;
+    }
+    render(
+      <MemoryRouter initialEntries={['/?new=1']}>
+        <Routes>
+          <Route path="/" element={<Landing />} />
+          <Route path="/room/:id" element={<p>room</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('room')).toBeInTheDocument();
+
+    act(() => { void nav(-1); });
+
+    expect(screen.getByText(/^landing/)).toHaveTextContent('landing');
+    expect(screen.getByText(/^landing/).textContent).not.toMatch(/new=1/);
+    expect(start).toHaveBeenCalledTimes(1);
   });
 });
