@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PollCreatePayload, PollDto, QuestionDto } from '@a-meet/contracts';
 import type { AppSocket } from '../services/socket';
+import { KnownIds } from '../utils/known-ids';
 
 type AckLike = { error?: string } | undefined;
 const ACK_TIMEOUT_MS = 8000;
@@ -27,20 +28,21 @@ export function useCollab(socket: AppSocket) {
   const [polls, setPolls] = useState<PollDto[]>([]);
   const [rawQuestions, setQuestions] = useState<QuestionDto[]>([]);
   const [unseen, setUnseen] = useState(0);
-  const known = useRef(new Set<string>());
+  const knownPolls = useRef(new KnownIds());
+  const knownQuestions = useRef(new KnownIds());
 
   useEffect(() => {
-    const remember = (ids: string[]) => ids.forEach((id) => known.current.add(id));
-    const noteNew = (id: string) => {
-      if (known.current.has(id)) return;
-      known.current.add(id);
-      setUnseen((n) => n + 1);
+    const noteNew = (known: KnownIds, id: string) => {
+      if (known.noteNew(id)) setUnseen((n) => n + 1);
     };
-    const onPollSnapshot = (list: PollDto[]) => { remember(list.map((p) => p.id)); setPolls(list); };
-    const onPollUpdate = (p: PollDto) => { noteNew(p.id); setPolls((prev) => upsert(prev, p)); };
-    const onQaSnapshot = (list: QuestionDto[]) => { remember(list.map((q) => q.id)); setQuestions(list); };
-    const onQaUpdate = (q: QuestionDto) => { noteNew(q.id); setQuestions((prev) => upsert(prev, q)); };
-    const onQaRemoved = ({ id }: { id: string }) => setQuestions((prev) => prev.filter((q) => q.id !== id));
+    const onPollSnapshot = (list: PollDto[]) => { knownPolls.current.reset(list.map((p) => p.id)); setPolls(list); };
+    const onPollUpdate = (p: PollDto) => { noteNew(knownPolls.current, p.id); setPolls((prev) => upsert(prev, p)); };
+    const onQaSnapshot = (list: QuestionDto[]) => { knownQuestions.current.reset(list.map((q) => q.id)); setQuestions(list); };
+    const onQaUpdate = (q: QuestionDto) => { noteNew(knownQuestions.current, q.id); setQuestions((prev) => upsert(prev, q)); };
+    const onQaRemoved = ({ id }: { id: string }) => {
+      knownQuestions.current.forget(id);
+      setQuestions((prev) => prev.filter((q) => q.id !== id));
+    };
 
     socket.on('poll-snapshot', onPollSnapshot);
     socket.on('poll-update', onPollUpdate);

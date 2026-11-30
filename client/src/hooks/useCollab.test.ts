@@ -103,4 +103,21 @@ describe('useCollab', () => {
     expect(socket.count('poll-update')).toBe(0);
     expect(socket.count('qa-update')).toBe(0);
   });
+
+  it('keeps counting new questions correctly across deletes and snapshots', () => {
+    const socket = makeSocket();
+    const { result } = renderHook(() => useCollab(socket as any));
+
+    act(() => socket.fire('qa-snapshot', [question('q1')]));
+    act(() => socket.fire('qa-update', question('q2')));
+    act(() => socket.fire('qa-removed', { id: 'q2' }));
+    act(() => socket.fire('qa-update', question('q1', { upvotes: 1 })));
+    expect(result.current.unseen).toBe(1);
+    expect(result.current.questions.map((q) => q.id)).toEqual(['q1']);
+
+    // A poll and a question never share bookkeeping.
+    act(() => socket.fire('qa-snapshot', []));
+    act(() => socket.fire('poll-update', poll('q1')));
+    expect(result.current.unseen).toBe(2);
+  });
 });
