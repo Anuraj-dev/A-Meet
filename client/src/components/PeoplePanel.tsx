@@ -19,6 +19,7 @@ import {
   Stars as SpotlightIcon,
   VideocamOff as VideocamOffIcon,
 } from '@mui/icons-material';
+import { getPeerColor } from '../utils/peer-color';
 import { usePanelDialog } from '../hooks/usePanelDialog';
 
 export interface PersonItem {
@@ -226,7 +227,7 @@ export default function PeoplePanel({
               }}
             >
               <Box sx={{ position: 'relative', flexShrink: 0 }}>
-                <Avatar src={p.avatar} alt={p.name} sx={{ width: 36, height: 36, fontSize: 15 }}>
+                <Avatar src={p.avatar} alt={p.name} sx={{ width: 36, height: 36, fontSize: 15, fontWeight: 700, color: '#fff', bgcolor: getPeerColor(p.name) }}>
                   {p.name?.[0]}
                 </Avatar>
                 {/* Speaking ring — green, the live-voice cue */}

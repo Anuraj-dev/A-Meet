@@ -292,7 +292,9 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
 
     const localStream = localStreamRef.current;
     if (!localStream) {
-      desiredVideoOnRef.current = false;
+      // Media setup hasn't finished: keep the request — setup reads
+      // desiredVideoOnRef before acquiring the camera, so it turns on then.
+      setLocalVideoOn(true);
       return;
     }
 

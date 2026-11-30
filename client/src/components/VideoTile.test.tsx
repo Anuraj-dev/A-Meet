@@ -20,3 +20,19 @@ it('opens the per-speaker volume menu without changing call state', () => {
   expect(screen.getByText('50%')).toBeInTheDocument();
   expect(onPeerVolumeChange).not.toHaveBeenCalled();
 });
+
+it('starts playback whenever a new stream is attached (e.g. camera turned on later)', () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
+  Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, writable: true, value: null });
+  const first = {} as MediaStream;
+  const second = {} as MediaStream;
+  const { rerender, container } = render(<VideoTile name="Ada" stream={first} videoOn />);
+  const callsAfterFirst = play.mock.calls.length;
+  expect(callsAfterFirst).toBeGreaterThan(0);
+
+  rerender(<VideoTile name="Ada" stream={second} videoOn />);
+
+  expect(container.querySelector('video')!.srcObject).toBe(second);
+  expect(play.mock.calls.length).toBeGreaterThan(callsAfterFirst);
+  play.mockRestore();
+});

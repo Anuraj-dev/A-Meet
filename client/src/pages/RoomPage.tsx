@@ -84,6 +84,20 @@ import { playSound, isSoundEnabled, toggleSound } from '../services/sounds';
 import { appLogger } from '../utils/logger';
 import { downloadTranscript, mergeTranscriptEntries } from '../utils/transcript';
 
+// Video stage framed between the header and the control bar (rounded, lifted)
+// instead of bleeding to the window edges.
+const STAGE_FRAME_SX = {
+  position: 'absolute',
+  top: { xs: 60, sm: 68 },
+  left: { xs: 8, sm: 16 },
+  right: { xs: 8, sm: 16 },
+  bottom: { xs: 84, sm: 100 },
+  borderRadius: { xs: '18px', sm: '22px' },
+  overflow: 'hidden',
+  boxShadow: '0 24px 60px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06)',
+  bgcolor: 'tile.bg',
+} as const;
+
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '👏', '🎉'];
 const TRANSCRIPT_CONSENT_KEY = 'ameet:transcription-consent-v2';
 
@@ -1051,7 +1065,7 @@ export default function RoomPage() {
   // doesn't feel like an empty room. Overlay an invite prompt above the control bar.
   function renderAloneLayout() {
     return (
-      <Box sx={{ position: 'absolute', inset: 0 }}>
+      <Box sx={STAGE_FRAME_SX}>
         {localStream ? (
           <VideoTile
             stream={localStream}
@@ -1074,7 +1088,7 @@ export default function RoomPage() {
         <Box
           sx={{
             position: 'absolute',
-            bottom: { xs: 96, sm: 116 },
+            bottom: { xs: 18, sm: 28 },
             left: '50%',
             transform: 'translateX(-50%)',
             textAlign: 'center',
@@ -1188,7 +1202,7 @@ export default function RoomPage() {
                   >
                     <Typography
                       variant="h5"
-                      sx={{ fontWeight: 500, color: '#fff', fontFamily: '"Outfit", sans-serif', textAlign: 'center' }}
+                      sx={{ fontWeight: 500, color: '#fff', fontFamily: '"Bricolage Grotesque", system-ui, sans-serif', textAlign: 'center' }}
                     >
                       You are presenting
                     </Typography>
@@ -1337,7 +1351,7 @@ export default function RoomPage() {
     const [peerId, stream] = remoteEntries[0];
     const ps = peerStates[peerId];
     return (
-      <Box sx={{ position: 'absolute', inset: 0 }}>
+      <Box sx={STAGE_FRAME_SX}>
         <VideoTile
           stream={stream}
           audioStream={stream}
@@ -1359,13 +1373,14 @@ export default function RoomPage() {
           <Box
             sx={{
               position: 'absolute',
-              bottom: { xs: 88, sm: 104 },
-              right: { xs: 12, sm: 20 },
-              width: { xs: 116, sm: 200 },
+              bottom: { xs: 10, sm: 14 },
+              right: { xs: 10, sm: 14 },
+              width: { xs: 116, sm: 220 },
               aspectRatio: '16/9',
-              borderRadius: '16px',
+              borderRadius: '14px',
               overflow: 'hidden',
-              boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+              boxShadow: '0 14px 34px rgba(0,0,0,0.55)',
+              border: '1px solid rgba(255,255,255,0.10)',
               zIndex: 2,
             }}
           >
@@ -1462,7 +1477,7 @@ export default function RoomPage() {
               >
                 <PeopleAltIcon sx={{ fontSize: 34 }} />
               </Box>
-              <Typography variant="h6" sx={{ fontFamily: '"Outfit", sans-serif', fontWeight: 600 }}>
+              <Typography variant="h6" sx={{ fontFamily: '"Bricolage Grotesque", system-ui, sans-serif', fontWeight: 600 }}>
                 You're the only one here
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 2.5 }}>
@@ -1489,7 +1504,14 @@ export default function RoomPage() {
               }}
             >
               {tiles.map(({ key, audioStream: tileAudioStream, ...t }) => (
-                <Box key={key} sx={{ aspectRatio: '16/9', borderRadius: '16px', overflow: 'hidden' }}>
+                <Box
+                  key={key}
+                  sx={{
+                    aspectRatio: '16/9', borderRadius: '18px', overflow: 'hidden',
+                    boxShadow: '0 14px 36px rgba(0,0,0,0.45), 0 0 0 1px rgba(255,255,255,0.05)',
+                    animation: 'ameet-pop-in 0.3s cubic-bezier(0.23,1,0.32,1)',
+                  }}
+                >
                   <VideoTile {...t} audioStream={tileAudioStream} />
                 </Box>
               ))}
@@ -1618,6 +1640,8 @@ export default function RoomPage() {
         display: 'flex',
         flexDirection: 'column',
         bgcolor: 'background.default',
+        // Warm ambient light from the top-left + a faint sage counterlight.
+        backgroundImage: 'radial-gradient(1200px 700px at 10% -10%, rgba(232,98,61,0.10), transparent 60%), radial-gradient(900px 600px at 110% 110%, rgba(125,145,131,0.08), transparent 60%)',
         overflow: 'hidden',
       }}
     >
@@ -1712,6 +1736,8 @@ export default function RoomPage() {
                 pointerEvents: 'auto',
                 bgcolor: 'control.surface',
                 backdropFilter: 'blur(12px)',
+                border: '1px solid rgba(255,255,255,0.08)',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
                 borderRadius: 999,
                 pl: 1.5, pr: 0.5, py: 0.5,
                 maxWidth: '70%',
@@ -1820,6 +1846,8 @@ export default function RoomPage() {
                 pointerEvents: 'auto',
                 bgcolor: 'control.surface',
                 backdropFilter: 'blur(12px)',
+                border: '1px solid rgba(255,255,255,0.08)',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
                 borderRadius: 999,
                 px: 1, py: 0.5,
               }}

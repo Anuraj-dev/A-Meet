@@ -15,6 +15,7 @@ import {
   Reply as ReplyIcon,
   Send as SendIcon,
 } from '@mui/icons-material';
+import { getPeerColor } from '../utils/peer-color';
 import { usePanelDialog } from '../hooks/usePanelDialog';
 
 interface ChatSender { id: string; name?: string; avatar?: string }
@@ -409,7 +410,7 @@ export default function ChatPanel({
           display: 'flex',
           flexDirection: 'column',
           minHeight: 0,
-          bgcolor: { xs: 'rgba(10,12,22,0.97)', sm: 'background.paper' },
+          bgcolor: { xs: 'panel.sheet', sm: 'background.paper' },
           borderRadius: { xs: '20px 20px 0 0', sm: 3 },
           border: { sm: '1px solid rgba(255,255,255,0.06)' },
           boxShadow: { xs: '0 -8px 40px rgba(0,0,0,0.6)', sm: 'none' },
@@ -440,7 +441,7 @@ export default function ChatPanel({
           component="h2"
           ref={initialFocusRef}
           tabIndex={-1}
-          sx={{ fontFamily: '"Outfit", sans-serif', fontWeight: 600 }}
+          sx={{ fontFamily: '"Bricolage Grotesque", system-ui, sans-serif', fontWeight: 600 }}
         >
           In-call messages
         </Typography>
@@ -525,7 +526,7 @@ export default function ChatPanel({
             >
               {!isMe && (
                 <Tooltip title={msg.sender?.name ?? ''}>
-                  <Avatar src={msg.sender?.avatar} alt={msg.sender?.name} sx={{ width: 30, height: 30, fontSize: 13 }}>
+                  <Avatar src={msg.sender?.avatar} alt={msg.sender?.name} sx={{ width: 30, height: 30, fontSize: 13, fontWeight: 700, color: '#fff', bgcolor: getPeerColor(msg.sender?.name) }}>
                     {msg.sender?.name?.[0]}
                   </Avatar>
                 </Tooltip>

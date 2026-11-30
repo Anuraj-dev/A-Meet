@@ -69,7 +69,11 @@ export default function VideoTile({
 
   useEffect(() => {
     const el = videoRef.current;
-    if (el && stream) el.srcObject = stream;
+    if (!el || !stream) return;
+    el.srcObject = stream;
+    // autoPlay doesn't reliably resume after a srcObject swap (e.g. turning the
+    // camera on after joining camera-off left the self tile paused and black).
+    void el.play?.()?.catch(() => { /* autoplay policy / element detached */ });
   }, [stream]);
 
   // Root needs two refs: the analyser's `levelRef` (cascades `--lvl`) and our own
@@ -105,7 +109,7 @@ export default function VideoTile({
         height: '100%',
         // `size` container so children can scale with `cqmin` at any tile size.
         containerType: 'size',
-        bgcolor: videoOn ? 'tile.bg' : offColor,
+        bgcolor: 'tile.bg',
         borderRadius: 'inherit',
         overflow: 'hidden',
         // Subtle inset hairline gives every tile crisp definition on the canvas.
@@ -168,9 +172,10 @@ export default function VideoTile({
             sx={{
               position: 'absolute',
               inset: 0,
+              // Graphite tile with a soft halo of the person's colour.
               background: avatar
                 ? 'radial-gradient(circle at 50% 42%, rgba(0,0,0,0.15), rgba(0,0,0,0.6) 84%)'
-                : 'radial-gradient(circle at 50% 38%, rgba(255,255,255,0.14), rgba(0,0,0,0.22) 72%)',
+                : `radial-gradient(circle at 50% 45%, ${offColor}55 0%, ${offColor}1f 38%, rgba(14,10,8,0) 70%), linear-gradient(160deg, #1c1511, #100c0a)`,
             }}
           />
           {/* Voice-reactive ring around the avatar — confirms the mic is live
@@ -210,7 +215,9 @@ export default function VideoTile({
               // circle seamlessly matches — this is how Google Meet renders
               // camera-off initials (no dark overlay, just the person's color).
               bgcolor: offColor,
-              boxShadow: '0 2px 18px rgba(0,0,0,0.45)',
+              background: `linear-gradient(145deg, ${offColor}, color-mix(in srgb, ${offColor} 70%, #000))`,
+              boxShadow: '0 10px 30px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.18)',
+              border: '2px solid rgba(255,255,255,0.08)',
             }}
           >
             {initial}
@@ -246,10 +253,17 @@ export default function VideoTile({
           <Typography
             noWrap
             sx={{
-              fontSize: 'clamp(11px, 3.4cqmin, 14px)',
-              fontWeight: 500,
+              fontSize: 'clamp(11px, 3.4cqmin, 13.5px)',
+              fontWeight: 600,
               color: '#fff',
-              textShadow: '0 1px 3px rgba(0,0,0,0.6)',
+              px: 'clamp(8px, 2.6cqmin, 11px)',
+              py: 'clamp(3px, 1cqmin, 5px)',
+              borderRadius: 999,
+              bgcolor: 'rgba(14,10,8,0.55)',
+              backdropFilter: 'blur(10px)',
+              WebkitBackdropFilter: 'blur(10px)',
+              border: '1px solid rgba(255,255,255,0.08)',
+              maxWidth: '100%',
             }}
           >
             {name}

@@ -130,8 +130,9 @@ export default function CallNotifications({ notes, onOpenChat, onDismiss }: Call
       aria-atomic="false"
       sx={{
         position: 'absolute',
-        left: { xs: 8, sm: 20 },
-        bottom: { xs: 84, sm: 92 },
+        // Top-left, under the header: clear of tile name pills and the controls.
+        left: { xs: 16, sm: 32 },
+        top: { xs: 72, sm: 84 },
         zIndex: 4,
         display: 'flex',
         flexDirection: 'column',

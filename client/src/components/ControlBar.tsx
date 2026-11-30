@@ -105,11 +105,29 @@ export interface MoreMenuItem {
 
 // One round control button. `variant` drives the Meet-style color states.
 function CircleButton({ title, onClick, disabled = false, variant = 'idle', badge = 0, pressed, hasPopup, expanded, children }: CircleButtonProps) {
+  const lift = { '&:hover': { transform: 'translateY(-1px)' }, '&:active': { transform: 'translateY(0) scale(0.96)' } };
   const styles = {
-    idle: { bgcolor: 'control.idle', color: 'text.primary', '&:hover': { bgcolor: 'control.idleHover' } },
-    danger: { bgcolor: 'error.main', color: '#fff', '&:hover': { bgcolor: 'error.dark' } },
-    active: { bgcolor: 'primary.main', color: 'primary.contrastText', '&:hover': { bgcolor: 'primary.main', filter: 'brightness(0.92)' } },
-    warning: { bgcolor: 'warning.main', color: 'warning.contrastText', '&:hover': { bgcolor: 'warning.dark' } },
+    idle: {
+      background: 'linear-gradient(180deg, rgba(255,255,255,0.10), rgba(255,255,255,0.05))',
+      color: 'text.primary',
+      boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
+      '&:hover': { background: 'linear-gradient(180deg, rgba(255,255,255,0.16), rgba(255,255,255,0.08))', transform: 'translateY(-1px)' },
+    },
+    danger: {
+      background: 'linear-gradient(180deg, #f05a4f, #d9443a)', color: '#fff',
+      boxShadow: '0 6px 16px rgba(217,68,58,0.35), inset 0 1px 0 rgba(255,255,255,0.2)',
+      ...lift,
+    },
+    active: {
+      background: 'linear-gradient(180deg, #f07a55, #e2552f)', color: '#fff',
+      boxShadow: '0 6px 18px rgba(232,98,61,0.40), inset 0 1px 0 rgba(255,255,255,0.22)',
+      ...lift,
+    },
+    warning: {
+      background: 'linear-gradient(180deg, #f8c35e, #f0a52f)', color: 'warning.contrastText',
+      boxShadow: '0 6px 16px rgba(245,181,66,0.35), inset 0 1px 0 rgba(255,255,255,0.3)',
+      ...lift,
+    },
   }[variant];
 
   const btn = (
@@ -127,7 +145,8 @@ function CircleButton({ title, onClick, disabled = false, variant = 'idle', badg
       sx={{
         width: { xs: 44, sm: 50 },
         height: { xs: 44, sm: 50 },
-        '&.Mui-disabled': { bgcolor: 'control.idle', color: 'text.disabled', opacity: 0.55 },
+        transition: 'transform 0.16s ease, box-shadow 0.2s ease, background 0.2s ease',
+        '&.Mui-disabled': { background: 'rgba(255,255,255,0.05)', color: 'text.disabled', opacity: 0.55, boxShadow: 'none' },
         '& svg': { fontSize: { xs: 21, sm: 23 } },
         ...styles,
       }}
@@ -142,6 +161,11 @@ function CircleButton({ title, onClick, disabled = false, variant = 'idle', badg
   return (
     <Tooltip title={title}>{disabled ? <span style={{ display: 'inline-flex' }}>{btn}</span> : btn}</Tooltip>
   );
+}
+
+// Thin divider between control groups (desktop only).
+function GroupSep() {
+  return <Box aria-hidden sx={{ display: { xs: 'none', md: 'block' }, width: '1px', height: 28, mx: 0.5, bgcolor: 'rgba(255,255,255,0.10)' }} />;
 }
 
 export default function ControlBar({
@@ -214,11 +238,11 @@ export default function ControlBar({
         px: { xs: 1, sm: 2 },
         py: { xs: 1, sm: 1.25 },
         borderRadius: 999,
-        bgcolor: 'control.surface',
-        backdropFilter: 'blur(12px)',
-        WebkitBackdropFilter: 'blur(12px)',
-        boxShadow: '0 6px 24px rgba(0,0,0,0.45)',
-        border: '1px solid rgba(255,255,255,0.06)',
+        background: 'linear-gradient(180deg, rgba(34,25,20,0.78), rgba(18,13,10,0.82))',
+        backdropFilter: 'blur(18px) saturate(1.2)',
+        WebkitBackdropFilter: 'blur(18px) saturate(1.2)',
+        boxShadow: '0 18px 50px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.07)',
+        border: '1px solid rgba(255,255,255,0.08)',
         maxWidth: '100%',
       }}
     >
@@ -258,6 +282,8 @@ export default function ControlBar({
         {localVideoOn ? <VideocamIcon /> : <VideocamOffIcon />}
       </CircleButton>
 
+      <GroupSep />
+
       {/* Screen share — desktop only (getDisplayMedia is unreliable on mobile) */}
       {!isMobile && (
         <CircleButton
@@ -286,6 +312,8 @@ export default function ControlBar({
       >
         <PanToolIcon />
       </CircleButton>
+
+      <GroupSep />
 
       <CircleButton
         title={showChat ? 'Hide chat' : 'Show chat'}
@@ -321,6 +349,8 @@ export default function ControlBar({
           <ActivitiesIcon />
         </CircleButton>
       )}
+
+      <GroupSep />
 
       {/* Layout chooser — desktop only (irrelevant on a phone-sized stage) */}
       {!isMobile && (
@@ -381,9 +411,11 @@ export default function ControlBar({
             width: { xs: 58, sm: 76 },
             height: { xs: 44, sm: 50 },
             borderRadius: 999,
-            bgcolor: 'error.main',
+            background: 'linear-gradient(180deg, #f05a4f, #d33b31)',
             color: '#fff',
-            '&:hover': { bgcolor: 'error.dark' },
+            boxShadow: '0 8px 22px rgba(211,59,49,0.45), inset 0 1px 0 rgba(255,255,255,0.22)',
+            transition: 'transform 0.16s ease, filter 0.2s ease',
+            '&:hover': { filter: 'brightness(1.08)', transform: 'translateY(-1px)' },
             '& svg': { fontSize: { xs: 22, sm: 24 } },
           }}
         >

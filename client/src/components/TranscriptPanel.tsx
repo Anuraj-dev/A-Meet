@@ -89,21 +89,27 @@ export default function TranscriptPanel({
         position: { xs: 'absolute', sm: 'relative' },
         inset: { xs: '64px 0 0', sm: 'auto' },
         zIndex: 20,
-        width: { xs: '100%', sm: 370 },
-        minWidth: { sm: 370 },
-        height: { xs: 'calc(100% - 64px)', sm: '100%' },
+        width: { xs: '100%', sm: 372 },
+        minWidth: { sm: 372 },
+        height: { xs: 'calc(100% - 64px)', sm: 'auto' },
+        m: { xs: 0, sm: 1 },
+        ml: { sm: 0 },
         display: 'flex',
         flexDirection: 'column',
-        bgcolor: 'rgba(8,10,20,0.96)',
-        borderLeft: { sm: '1px solid rgba(255,255,255,0.10)' },
+        minHeight: 0,
+        overflow: 'hidden',
+        bgcolor: { xs: 'panel.sheet', sm: 'background.paper' },
+        borderRadius: { xs: '20px 20px 0 0', sm: 3 },
+        border: { sm: '1px solid rgba(255,255,255,0.06)' },
         backdropFilter: 'blur(22px)',
+        animation: 'ameet-fade-in 0.22s ease-out',
       }}
     >
       <Box sx={{ px: 2.25, pt: 2, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
         <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
           <Box sx={{ textAlign: 'left' }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-              <Typography sx={{ fontFamily: '"Outfit", sans-serif', fontWeight: 650, fontSize: 18 }}>
+              <Typography sx={{ fontFamily: '"Bricolage Grotesque", system-ui, sans-serif', fontWeight: 650, fontSize: 18 }}>
                 Meeting transcript
               </Typography>
               <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: active ? 'error.main' : 'text.disabled' }} />

@@ -805,5 +805,20 @@ describe('useMediasoup', () => {
       expect(H.request).not.toHaveBeenCalledWith('sfu-resume-consumer', { consumerId: 'consumer-p-late' });
     });
   });
+
+  it('a camera click made before media setup finishes is honoured, not dropped', async () => {
+    let releaseMic: (s: any) => void = () => {};
+    (navigator.mediaDevices.getUserMedia as any).mockImplementation((constraints: MediaStreamConstraints) => {
+      if (constraints.audio) return new Promise((resolve) => { releaseMic = resolve; });
+      return Promise.resolve(new FakeMediaStream([fakeTrack('video', 'cam-1')]));
+    });
+    const { result } = mount({ startAudioOn: false, startVideoOn: false });
+
+    await act(async () => { await result.current.toggleVideo(); });
+    await act(async () => { releaseMic(new FakeMediaStream([fakeTrack('audio', 'mic-1')])); await Promise.resolve(); });
+
+    await waitFor(() => expect(result.current.localVideoOn).toBe(true));
+    expect(result.current.localStream?.getVideoTracks()).toHaveLength(1);
+  });
 });
 

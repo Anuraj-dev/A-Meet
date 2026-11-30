@@ -256,19 +256,25 @@ export default function ActivitiesPanel(props: ActivitiesPanelProps) {
         position: { xs: 'absolute', sm: 'relative' },
         inset: { xs: '64px 0 0', sm: 'auto' },
         zIndex: 20,
-        width: { xs: '100%', sm: 370 },
-        minWidth: { sm: 370 },
-        height: { xs: 'calc(100% - 64px)', sm: '100%' },
+        width: { xs: '100%', sm: 372 },
+        minWidth: { sm: 372 },
+        height: { xs: 'calc(100% - 64px)', sm: 'auto' },
+        m: { xs: 0, sm: 1 },
+        ml: { sm: 0 },
         display: 'flex',
         flexDirection: 'column',
-        bgcolor: 'rgba(8,10,20,0.96)',
-        borderLeft: { sm: '1px solid rgba(255,255,255,0.10)' },
+        minHeight: 0,
+        overflow: 'hidden',
+        bgcolor: { xs: 'panel.sheet', sm: 'background.paper' },
+        borderRadius: { xs: '20px 20px 0 0', sm: 3 },
+        border: { sm: '1px solid rgba(255,255,255,0.06)' },
         backdropFilter: 'blur(22px)',
+        animation: 'ameet-fade-in 0.22s ease-out',
       }}
     >
       <Box sx={{ px: 2.25, pt: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
         <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-          <Typography ref={initialFocusRef} tabIndex={-1} component="h2" sx={{ fontFamily: '"Outfit", sans-serif', fontWeight: 650, fontSize: 18, outline: 'none' }}>
+          <Typography ref={initialFocusRef} tabIndex={-1} component="h2" sx={{ fontFamily: '"Bricolage Grotesque", system-ui, sans-serif', fontWeight: 650, fontSize: 18, outline: 'none' }}>
             Activities
           </Typography>
           <IconButton aria-label="Close activities" onClick={onClose}><CloseIcon /></IconButton>

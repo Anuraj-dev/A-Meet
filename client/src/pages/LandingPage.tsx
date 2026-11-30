@@ -27,6 +27,7 @@ import BrandMark from "../components/BrandMark";
 import EtherealShadow from "../components/EtherealShadow";
 import ScheduleMeetingDialog from "../components/ScheduleMeetingDialog";
 import UpcomingMeetings from "../components/UpcomingMeetings";
+import FeatureStrip from "../components/FeatureStrip";
 import type { RoomMetadataDto, ScheduledMeetingDto } from "@a-meet/contracts";
 // Warm graphite + ember + dusty sage. Smoke, not glow. Shared with the lobby.
 import { DK } from "../theme/theme";
@@ -464,6 +465,8 @@ export default function LandingPage() {
             </Button>
           </Box>
         )}
+
+        <FeatureStrip />
       </Box>
 
       {/* Footer — pinned, out of flow so the page never scrolls */}

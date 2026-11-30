@@ -14,8 +14,10 @@ const other = { id: '222222222222222222222222', name: 'Oli Other', email: 'oli@e
 // the currently displayed local video frame. Blurring removes hard edges.
 async function edgeEnergy(page) {
   return page.evaluate(() => {
-    const video = [...document.querySelectorAll('video')].find((v) => v.videoWidth > 0);
-    if (!video) return -1;
+    // The largest on-screen video (skips the hidden Picture-in-Picture composite).
+    const video = [...document.querySelectorAll('video')]
+      .sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0];
+    if (!video || !video.videoWidth) return -1; // not playing yet — callers keep polling
     const c = document.createElement('canvas');
     c.width = 320; c.height = 180;
     const ctx = c.getContext('2d');
@@ -45,7 +47,10 @@ async function chooseBackground(page, label) {
 // Mean colour of the displayed local frame.
 async function meanColour(page) {
   return page.evaluate(() => {
-    const video = [...document.querySelectorAll('video')].find((v) => v.videoWidth > 0);
+    // The largest on-screen video (skips the hidden Picture-in-Picture composite).
+    const video = [...document.querySelectorAll('video')]
+      .sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0];
+    if (!video || !video.videoWidth) return { r: 0, g: 0, b: 0 }; // not playing yet — keep polling
     const c = document.createElement('canvas');
     c.width = 64; c.height = 36;
     const ctx = c.getContext('2d');
@@ -93,5 +98,19 @@ test('turning on background blur blurs the outgoing camera', async ({ browser })
   // Turning it off restores the sharp camera.
   await chooseBackground(pageA, 'No effect');
   await expect.poll(() => edgeEnergy(pageA), { timeout: 15_000 }).toBeGreaterThan(100);
+  await close();
+});
+
+test('turning the camera on after joining camera-off shows your video on the big tile', async ({ browser }) => {
+  const { pageA, close } = await createPeers(browser, { users: [user, other] });
+  await pageA.goto('/');
+  await pageA.getByRole('button', { name: 'New meeting' }).click();
+  await pageA.waitForURL(/\/room\//);
+  await pageA.getByRole('button', { name: 'Turn on camera' }).click();
+  await expect.poll(() => pageA.evaluate(() => {
+    const big = [...document.querySelectorAll('video')]
+      .sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0];
+    return big ? big.videoWidth : 0;
+  }), { timeout: 15_000 }).toBeGreaterThan(0);
   await close();
 });
