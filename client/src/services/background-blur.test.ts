@@ -70,6 +70,8 @@ describe('createBackgroundEffect frame pipeline', () => {
   const saved: Record<string, unknown> = {};
   let emitted: Array<{ source: unknown }>;
   let cameraFrames: ReadableStreamDefaultController<unknown>;
+  /** Settles once the generator's writable has received everything and closed. */
+  let outputClosed: Promise<void>;
 
   beforeEach(() => {
     emitted = [];
@@ -81,8 +83,13 @@ describe('createBackgroundEffect frame pipeline', () => {
     W.MediaStreamTrackProcessor = class {
       readable = new ReadableStream({ start: (c) => { cameraFrames = c; } });
     };
+    let markClosed!: () => void;
+    outputClosed = new Promise<void>((resolve) => { markClosed = resolve; });
     W.MediaStreamTrackGenerator = class {
-      writable = new WritableStream({ write: (frame: { source: unknown }) => { emitted.push(frame); } });
+      writable = new WritableStream({
+        write: (frame: { source: unknown }) => { emitted.push(frame); },
+        close: () => { markClosed(); },
+      });
       stop() {}
     };
   });
@@ -93,7 +100,8 @@ describe('createBackgroundEffect frame pipeline', () => {
   });
 
   const cameraFrame = () => ({ displayWidth: 64, displayHeight: 48, timestamp: 1, close: () => {} });
-  const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
+  /** Ends the camera input and waits until every frame has gone through the output. */
+  const drain = async () => { cameraFrames.close(); await outputClosed; };
 
   it('never sends a raw camera frame when segmentation throws', async () => {
     const { createBackgroundEffect } = await import('./background-blur');
@@ -102,7 +110,7 @@ describe('createBackgroundEffect frame pipeline', () => {
     seg.result = null; // segmenter throws
 
     cameraFrames.enqueue(cameraFrame());
-    await flush();
+    await drain();
 
     expect(emitted).toHaveLength(0);
     effect.detach();
@@ -115,7 +123,7 @@ describe('createBackgroundEffect frame pipeline', () => {
     seg.result = () => ({ confidenceMasks: [], close: () => {} });
 
     cameraFrames.enqueue(cameraFrame());
-    await flush();
+    await drain();
 
     expect(emitted).toHaveLength(0);
     effect.detach();
@@ -133,7 +141,7 @@ describe('createBackgroundEffect frame pipeline', () => {
     G.ImageData = class { data: Uint8ClampedArray; constructor(w: number, h: number) { this.data = new Uint8ClampedArray(w * h * 4); } };
 
     cameraFrames.enqueue(cameraFrame());
-    await flush();
+    await drain();
     G.ImageData = OrigImageData;
 
     expect(emitted).toHaveLength(1);
