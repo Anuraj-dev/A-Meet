@@ -6,6 +6,7 @@ import {
   emitAccessSnapshot, handleAccessDisconnect, mayJoinRoom, registerAccessHandlers,
 } from './access-handlers.js';
 import { canEnter, isLocked } from '../rooms/room-access.js';
+import { emitBreakoutSnapshot, refreshBreakoutOverview, registerBreakoutHandlers } from './breakout-handlers.js';
 import {
   cancelCollabExpiry, emitCollabSnapshot, handleCollabSocketLeft, registerCollabHandlers, scheduleCollabExpiry,
 } from './collab-handlers.js';
@@ -67,6 +68,7 @@ export function registerHandlers(io: Server) {
     registerCollabHandlers(io, socket);
     registerSummaryHandlers(io, socket);
     registerAccessHandlers(io, socket);
+    registerBreakoutHandlers(io, socket);
 
     socket.on('join-room', socketRateLimiter.guard(socket, 'signaling', 'join-room', (roomId) => {
       if (!roomId || typeof roomId !== 'string') return;
@@ -109,6 +111,8 @@ export function registerHandlers(io: Server) {
       emitCollabSnapshot(socket, roomId);
       emitSummarySnapshot(socket, roomId);
       void emitAccessSnapshot(socket, roomId);
+      void emitBreakoutSnapshot(socket, roomId);
+      refreshBreakoutOverview(io, roomId);
       socket.emit('meeting-clock', { startedAt: getRoomStartedAt(roomId) ?? Date.now() });
       if (!alreadyPresent && !rejoinedInGrace) {
         // Tag the join with the socketId so peers can target this socket for host
@@ -136,6 +140,7 @@ export function registerHandlers(io: Server) {
       pendingLeaves.delete(key);
       socket.leave(roomId);
       handleCollabSocketLeft(io, roomId, socket.id);
+      refreshBreakoutOverview(io, roomId);
       logger.info({ event: 'room.left', roomId, socketId: socket.id, userId: user?.id }, 'user left room');
       if (!isUserInRoom(roomId, user.id)) {
         socket.to(roomId).emit('user-left', user);
@@ -272,6 +277,7 @@ export function registerHandlers(io: Server) {
       if (!result) return;
       const { roomId, user } = result;
       handleCollabSocketLeft(io, roomId, socket.id);
+      refreshBreakoutOverview(io, roomId);
       // Another socket for the same user (a second tab) is still here — nothing left.
       if (isUserInRoom(roomId, user.id)) return;
 

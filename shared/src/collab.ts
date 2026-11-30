@@ -58,7 +58,7 @@ export interface QuestionDto {
 
 export type QuestionAck = SocketAck<{ ok: true; question: QuestionDto }>;
 
-export interface CollabServerToClientEvents extends WbServerToClientEvents, RecordingServerToClientEvents, SummaryServerToClientEvents, AccessServerToClientEvents {
+export interface CollabServerToClientEvents extends WbServerToClientEvents, RecordingServerToClientEvents, SummaryServerToClientEvents, AccessServerToClientEvents, BreakoutServerToClientEvents {
   'poll-snapshot': (polls: PollDto[]) => void;
   'poll-update': (poll: PollDto) => void;
   'qa-snapshot': (questions: QuestionDto[]) => void;
@@ -66,7 +66,7 @@ export interface CollabServerToClientEvents extends WbServerToClientEvents, Reco
   'qa-removed': (payload: { id: string }) => void;
 }
 
-export interface CollabClientToServerEvents extends WbClientToServerEvents, RecordingClientToServerEvents, SummaryClientToServerEvents, AccessClientToServerEvents {
+export interface CollabClientToServerEvents extends WbClientToServerEvents, RecordingClientToServerEvents, SummaryClientToServerEvents, AccessClientToServerEvents, BreakoutClientToServerEvents {
   'poll-create': (payload: PollCreatePayload, callback: (response: PollAck) => void) => void;
   'poll-vote': (payload: { pollId: string; optionId: string }, callback: (response: PollAck) => void) => void;
   'poll-close': (payload: { pollId: string }, callback: (response: PollAck) => void) => void;
@@ -175,3 +175,29 @@ export interface AccessClientToServerEvents {
   'knock-cancel': () => void;
   'knock-respond': (payload: { socketId: string; admit: boolean }, callback: (response: SocketAck<{ ok: true }>) => void) => void;
 }
+
+// ---- Breakout rooms ------------------------------------------------------------
+export interface BreakoutStateDto {
+  active: boolean;
+  parentRoomId: string | null;
+  rooms: Array<{ roomId: string; name: string; members: Array<{ id: string; name: string }> }>;
+  openedAt: number | null;
+}
+export interface BreakoutServerToClientEvents {
+  /** Admins: the live breakout overview. */
+  'breakout-state': (state: BreakoutStateDto) => void;
+  /** Participant: go to this breakout room. */
+  'breakout-assigned': (payload: { roomId: string; name: string; parentRoomId: string }) => void;
+  /** Everyone in a breakout room: breakouts ended, return to the main room. */
+  'breakout-closed': (payload: { parentRoomId: string }) => void;
+  'breakout-message': (payload: { from: string; text: string }) => void;
+}
+export interface BreakoutClientToServerEvents {
+  'breakout-open': (
+    payload: { count: number; assignments?: Record<string, number> },
+    callback: (response: SocketAck<{ ok: true; state: BreakoutStateDto }>) => void,
+  ) => void;
+  'breakout-broadcast': (payload: { text: string }, callback: (response: SocketAck<{ ok: true }>) => void) => void;
+  'breakout-close': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true }>) => void) => void;
+}
+export const BREAKOUT_LIMITS = { maxRooms: 20, messageMax: 500 } as const;

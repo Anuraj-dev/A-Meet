@@ -191,6 +191,17 @@ describe('GET /api/rooms/:roomId (getRoom)', () => {
     expect(res.body.host?._id).toBe(owner.id);
   });
 
+  it('tells a breakout room which main meeting it belongs to', async () => {
+    const owner = makeUser();
+    await seedScheduledRoom(owner, { roomId: 'brk-outr-oom', parentRoomId: 'mai-nmee-tng' });
+
+    const res = await authed('get', '/api/rooms/brk-outr-oom', owner);
+    expect(res.body.parentRoomId).toBe('mai-nmee-tng');
+
+    await seedScheduledRoom(owner, { roomId: 'not-abre-ako' });
+    expect((await authed('get', '/api/rooms/not-abre-ako', owner)).body.parentRoomId).toBeNull();
+  });
+
   it('404s on an unknown room id', async () => {
     const user = makeUser();
     const res = await authed('get', '/api/rooms/non-exis-tnt', user);

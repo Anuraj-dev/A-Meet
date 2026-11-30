@@ -1,0 +1,126 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../src/models/Room.js', () => ({ Room: { findOne: vi.fn(), updateMany: vi.fn(async () => ({})) } }));
+vi.mock('../src/controllers/room.controller.js', () => ({ createUniqueRoom: vi.fn() }));
+vi.mock('../src/config/logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() } }));
+
+import { registerBreakoutHandlers, emitBreakoutSnapshot } from '../src/socket/breakout-handlers.js';
+import { addUser, removeUser } from '../src/socket/room-manager.js';
+import { clearBreakouts, getBreakouts } from '../src/rooms/breakout-manager.js';
+import { Room } from '../src/models/Room.js';
+import { createUniqueRoom } from '../src/controllers/room.controller.js';
+
+const MAIN = 'mai-nmee-tng';
+const host = { id: 'u-host', name: 'Hana' };
+const p1 = { id: 'u-1', name: 'One' };
+const p2 = { id: 'u-2', name: 'Two' };
+const p3 = { id: 'u-3', name: 'Three' };
+
+function makeIo() {
+  const emits = [];
+  return { emits, to: (target) => ({ emit: (event, payload) => emits.push({ target, event, payload }) }) };
+}
+function makeSocket(user, id) {
+  const handlers = {};
+  return { id, user, handlers, on: (e, cb) => { handlers[e] = cb; }, emit: vi.fn() };
+}
+const call = (sock, event, payload) => new Promise((resolve) => sock.handlers[event](payload, resolve));
+const sent = (io, event) => io.emits.filter((e) => e.event === event);
+
+let io; let hostSock; let guestSock; let created;
+beforeEach(() => {
+  vi.clearAllMocks();
+  created = 0;
+  vi.mocked(Room.findOne).mockImplementation(({ roomId }) => ({
+    select: () => ({ lean: async () => ({ roomId, admin: 'u-host', title: 'Weekly', parentRoomId: roomId === MAIN ? null : MAIN }) }),
+  }));
+  vi.mocked(createUniqueRoom).mockImplementation(async (fields) => ({ roomId: `brk-room-${String(++created).padStart(3, '0')}`, ...fields }));
+  io = makeIo();
+  hostSock = makeSocket(host, 's-host');
+  guestSock = makeSocket(p1, 's-1');
+  registerBreakoutHandlers(io, hostSock);
+  registerBreakoutHandlers(io, guestSock);
+  addUser(MAIN, 's-host', host);
+  addUser(MAIN, 's-1', p1);
+  addUser(MAIN, 's-2', p2);
+  addUser(MAIN, 's-3', p3);
+});
+afterEach(() => {
+  ['s-host', 's-1', 's-2', 's-3'].forEach(removeUser);
+  clearBreakouts(MAIN);
+});
+
+describe('opening breakout rooms', () => {
+  it('creates child meetings, assigns everyone but the host, and sends each person their room', async () => {
+    const ack = await call(hostSock, 'breakout-open', { count: 2 });
+
+    expect(ack.ok).toBe(true);
+    expect(createUniqueRoom).toHaveBeenCalledTimes(2);
+    expect(createUniqueRoom).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'u-host', admin: 'u-host', parentRoomId: MAIN, title: 'Weekly · Room 1',
+    }));
+    const assigned = sent(io, 'breakout-assigned');
+    expect(assigned.map((e) => e.target).sort()).toEqual(['s-1', 's-2', 's-3']);
+    expect(assigned[0].payload).toMatchObject({ parentRoomId: MAIN, roomId: expect.stringMatching(/^brk-room-/) });
+    expect(ack.state.rooms).toHaveLength(2);
+    expect(getBreakouts(MAIN).rooms).toHaveLength(2);
+  });
+
+  it('honours manual assignments', async () => {
+    await call(hostSock, 'breakout-open', { count: 3, assignments: { 'u-1': 2, 'u-2': 2 } });
+    const toRoom = Object.fromEntries(sent(io, 'breakout-assigned').map((e) => [e.target, e.payload.name]));
+    expect(toRoom['s-1']).toBe('Room 3');
+    expect(toRoom['s-2']).toBe('Room 3');
+  });
+
+  it('only the admin may open them', async () => {
+    expect((await call(guestSock, 'breakout-open', { count: 2 })).error).toMatch(/admin/i);
+    expect(createUniqueRoom).not.toHaveBeenCalled();
+  });
+
+  it('validates the room count and refuses a second session', async () => {
+    expect((await call(hostSock, 'breakout-open', { count: 0 })).error).toMatch(/between 1 and 20/);
+    expect((await call(hostSock, 'breakout-open', { count: 21 })).error).toMatch(/between 1 and 20/);
+    await call(hostSock, 'breakout-open', { count: 1 });
+    expect((await call(hostSock, 'breakout-open', { count: 1 })).error).toMatch(/already open/i);
+  });
+});
+
+describe('running breakout rooms', () => {
+  it('broadcasts a message to the main room and every breakout', async () => {
+    const { state } = await call(hostSock, 'breakout-open', { count: 2 });
+    await call(hostSock, 'breakout-broadcast', { text: '5 minutes left' });
+    const targets = sent(io, 'breakout-message').map((e) => e.target).sort();
+    expect(targets).toEqual([MAIN, ...state.rooms.map((r) => r.roomId)].sort());
+    expect(sent(io, 'breakout-message')[0].payload).toEqual({ from: 'Hana', text: '5 minutes left' });
+  });
+
+  it('closing sends everyone back and ends the child meetings', async () => {
+    const { state } = await call(hostSock, 'breakout-open', { count: 2 });
+    expect((await call(hostSock, 'breakout-close', {})).ok).toBe(true);
+    const closed = sent(io, 'breakout-closed');
+    expect(closed.map((e) => e.target).sort()).toEqual(state.rooms.map((r) => r.roomId).sort());
+    expect(closed[0].payload).toEqual({ parentRoomId: MAIN });
+    expect(Room.updateMany).toHaveBeenCalledWith({ roomId: { $in: state.rooms.map((r) => r.roomId) } }, { $set: { active: false } });
+    expect(getBreakouts(MAIN)).toBeNull();
+  });
+
+  it('the host can manage them from inside a breakout room', async () => {
+    const { state } = await call(hostSock, 'breakout-open', { count: 1 });
+    removeUser('s-host');
+    addUser(state.rooms[0].roomId, 's-host', host);
+    expect((await call(hostSock, 'breakout-close', {})).ok).toBe(true);
+    removeUser('s-host');
+  });
+
+  it('admins joining any room get the live overview with members', async () => {
+    const { state } = await call(hostSock, 'breakout-open', { count: 1 });
+    const child = state.rooms[0].roomId;
+    removeUser('s-1');
+    addUser(child, 's-1', p1);
+    await emitBreakoutSnapshot(hostSock, MAIN);
+    const [overview] = hostSock.emit.mock.calls.find(([e]) => e === 'breakout-state').slice(1);
+    expect(overview.active).toBe(true);
+    expect(overview.rooms[0].members).toEqual([{ id: 'u-1', name: 'One' }]);
+  });
+});

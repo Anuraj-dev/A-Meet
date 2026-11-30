@@ -1,0 +1,150 @@
+import type { Server, Socket } from 'socket.io';
+import { BREAKOUT_LIMITS, type BreakoutStateDto } from '@a-meet/contracts';
+import { Room } from '../models/Room.js';
+import { createUniqueRoom } from '../controllers/room.controller.js';
+import { isRoomAdmin } from '../rooms/room-admin.js';
+import { logger } from '../config/logger.js';
+import { getRoomSockets, getRoomUsers, getUserRoom } from './room-manager.js';
+import { socketRateLimiter } from './rate-limit.js';
+import {
+  assignParticipants, closeBreakouts, getBreakoutForChild, getBreakouts, openBreakouts,
+} from '../rooms/breakout-manager.js';
+
+// Breakout rooms. The host opens N child meetings from the main one; each
+// participant is told which child to move to. The host can message every room
+// at once, visit any room, and close them all (everyone is sent back).
+
+type IoLike = Pick<Server, 'to'>;
+type Ack = (response: unknown) => void;
+interface RoomDoc { roomId: string; title?: string; parentRoomId?: string | null }
+
+async function loadRoom(roomId: string): Promise<RoomDoc | null> {
+  try {
+    return await Room.findOne({ roomId }).select('roomId host admin title parentRoomId').lean() as RoomDoc | null;
+  } catch {
+    return null;
+  }
+}
+
+/** The main meeting a room belongs to (itself if it isn't a breakout). */
+function parentOf(roomId: string) {
+  return getBreakoutForChild(roomId)?.parentRoomId ?? roomId;
+}
+
+function stateFor(parentRoomId: string): BreakoutStateDto {
+  const session = getBreakouts(parentRoomId);
+  if (!session) return { active: false, parentRoomId, rooms: [], openedAt: null };
+  return {
+    active: true,
+    parentRoomId,
+    openedAt: session.openedAt,
+    rooms: session.rooms.map((r) => ({
+      ...r,
+      members: getRoomUsers(r.roomId).map((u) => ({ id: u.id, name: u.name })),
+    })),
+  };
+}
+
+async function notifyAdmins(io: IoLike, parentRoomId: string) {
+  const parent = await loadRoom(parentRoomId);
+  const state = stateFor(parentRoomId);
+  const roomIds = [parentRoomId, ...state.rooms.map((r) => r.roomId)];
+  for (const roomId of roomIds) {
+    for (const [sid, u] of getRoomSockets(roomId)) {
+      if (isRoomAdmin(parent, u.id)) io.to(sid).emit('breakout-state', state);
+    }
+  }
+}
+
+/** On join: admins get the overview; everyone's roster changes refresh it. */
+export async function emitBreakoutSnapshot(socket: Pick<Socket, 'emit' | 'user'>, roomId: string) {
+  const parentRoomId = parentOf(roomId);
+  if (!getBreakouts(parentRoomId)) return;
+  if (isRoomAdmin(await loadRoom(parentRoomId), socket.user.id)) socket.emit('breakout-state', stateFor(parentRoomId));
+}
+
+/** Membership changed somewhere in a breakout session: refresh admin overviews. */
+export function refreshBreakoutOverview(io: IoLike, roomId: string) {
+  const parentRoomId = parentOf(roomId);
+  if (getBreakouts(parentRoomId)) void notifyAdmins(io, parentRoomId);
+}
+
+export function registerBreakoutHandlers(io: IoLike, socket: Socket) {
+  const on = (event: string, fn: (parentRoomId: string, payload: unknown, ack: Ack) => unknown) => {
+    socket.on(event, socketRateLimiter.guard(socket, 'chat', event, (...args: unknown[]) => {
+      const maybeAck = args.at(-1);
+      const ack: Ack = typeof maybeAck === 'function' ? maybeAck as Ack : () => {};
+      const roomId = getUserRoom(socket.id);
+      if (!roomId) return ack({ error: 'Join the meeting first' });
+      const parentRoomId = parentOf(roomId);
+      return (async () => {
+        const parent = await loadRoom(parentRoomId);
+        if (!isRoomAdmin(parent, socket.user.id)) return ack({ error: 'Only the meeting admin can manage breakout rooms' });
+        return fn(parentRoomId, args[0], ack);
+      })().catch((err) => {
+        logger.warn({ event: 'breakout.handlerFailed', socketEvent: event, err: err instanceof Error ? err.message : String(err) }, 'breakout handler failed');
+        ack({ error: 'Something went wrong' });
+      });
+    }));
+  };
+
+  on('breakout-open', async (parentRoomId, payload, ack) => {
+    const { count, assignments } = (payload ?? {}) as { count?: unknown; assignments?: unknown };
+    if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > BREAKOUT_LIMITS.maxRooms) {
+      return ack({ error: `Choose between 1 and ${BREAKOUT_LIMITS.maxRooms} rooms` });
+    }
+    if (getBreakouts(parentRoomId)) return ack({ error: 'Breakout rooms are already open' });
+    const parent = await loadRoom(parentRoomId);
+    if (parent?.parentRoomId) return ack({ error: 'Breakout rooms can only be opened from the main meeting' });
+
+    const n = count as number;
+    const label = parent?.title?.trim() || 'Meeting';
+    const rooms: Array<{ roomId: string; name: string }> = [];
+    for (let i = 0; i < n; i += 1) {
+      const doc = await createUniqueRoom({
+        host: socket.user.id, admin: socket.user.id, title: `${label} · Room ${i + 1}`, parentRoomId,
+      });
+      if (!doc) return ack({ error: 'Could not create breakout rooms' });
+      rooms.push({ roomId: doc.roomId as string, name: `Room ${i + 1}` });
+    }
+
+    // Everyone in the main meeting except the admin running it.
+    const people = getRoomUsers(parentRoomId).filter((u) => u.id !== socket.user.id);
+    const manual = (assignments && typeof assignments === 'object' ? assignments : {}) as Record<string, number>;
+    const groups = assignParticipants(people.map((u) => u.id), n, Math.random, manual);
+    const byUser: Record<string, string> = {};
+    groups.forEach((ids, i) => ids.forEach((id) => { byUser[id] = rooms[i].roomId; }));
+    openBreakouts(parentRoomId, rooms, byUser);
+
+    for (const [sid, u] of getRoomSockets(parentRoomId)) {
+      const target = byUser[u.id];
+      if (!target) continue;
+      const room = rooms.find((r) => r.roomId === target)!;
+      io.to(sid).emit('breakout-assigned', { roomId: room.roomId, name: room.name, parentRoomId });
+    }
+    logger.info({ event: 'breakout.opened', roomId: parentRoomId, rooms: n, people: people.length }, 'breakout rooms opened');
+    await notifyAdmins(io, parentRoomId);
+    return ack({ ok: true, state: stateFor(parentRoomId) });
+  });
+
+  on('breakout-broadcast', (parentRoomId, payload, ack) => {
+    const text = (payload as { text?: unknown } | undefined)?.text;
+    if (typeof text !== 'string' || !text.trim()) return ack({ error: 'Enter a message' });
+    if (text.length > BREAKOUT_LIMITS.messageMax) return ack({ error: `Keep it under ${BREAKOUT_LIMITS.messageMax} characters` });
+    const session = getBreakouts(parentRoomId);
+    if (!session) return ack({ error: 'No breakout rooms are open' });
+    const message = { from: socket.user.name, text: text.trim() };
+    for (const roomId of [parentRoomId, ...session.rooms.map((r) => r.roomId)]) io.to(roomId).emit('breakout-message', message);
+    return ack({ ok: true });
+  });
+
+  on('breakout-close', async (parentRoomId, _payload, ack) => {
+    const children = closeBreakouts(parentRoomId);
+    if (!children.length) return ack({ error: 'No breakout rooms are open' });
+    for (const roomId of children) io.to(roomId).emit('breakout-closed', { parentRoomId });
+    await Room.updateMany({ roomId: { $in: children } }, { $set: { active: false } });
+    logger.info({ event: 'breakout.closed', roomId: parentRoomId, rooms: children.length }, 'breakout rooms closed');
+    await notifyAdmins(io, parentRoomId);
+    return ack({ ok: true });
+  });
+}

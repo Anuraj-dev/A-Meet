@@ -55,6 +55,11 @@ vi.mock('../src/rooms/room-access.js', () => ({
   canEnter: vi.fn(() => true),
   clearAccess: vi.fn(),
 }));
+vi.mock('../src/socket/breakout-handlers.js', () => ({
+  registerBreakoutHandlers: vi.fn(),
+  emitBreakoutSnapshot: vi.fn(async () => {}),
+  refreshBreakoutOverview: vi.fn(),
+}));
 vi.mock('../src/config/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
 }));
@@ -67,6 +72,9 @@ import {
   registerAccessHandlers, emitAccessSnapshot, mayJoinRoom, handleAccessDisconnect,
 } from '../src/socket/access-handlers.js';
 import { isLocked, canEnter } from '../src/rooms/room-access.js';
+import {
+  registerBreakoutHandlers, emitBreakoutSnapshot, refreshBreakoutOverview,
+} from '../src/socket/breakout-handlers.js';
 import {
   registerCollabHandlers, emitCollabSnapshot, scheduleCollabExpiry, cancelCollabExpiry, handleCollabSocketLeft,
 } from '../src/socket/collab-handlers.js';
@@ -171,6 +179,7 @@ describe('registerHandlers — connection wiring', () => {
     expect(registerCollabHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
     expect(registerSummaryHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
     expect(registerAccessHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
+    expect(registerBreakoutHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
   });
 });
 
@@ -204,6 +213,8 @@ describe('join-room', () => {
     expect(socketEmits.some((e) => e.event === 'transcript-snapshot')).toBe(true);
     expect(emitCollabSnapshot).toHaveBeenCalledWith(socket, ROOM);
     expect(emitSummarySnapshot).toHaveBeenCalledWith(socket, ROOM);
+    expect(emitBreakoutSnapshot).toHaveBeenCalledWith(socket, ROOM);
+    expect(refreshBreakoutOverview).toHaveBeenCalledWith(expect.anything(), ROOM);
     expect(socketEmits).toContainEqual({ event: 'meeting-clock', payload: { startedAt: 1234 } });
     expect(cancelCollabExpiry).toHaveBeenCalledWith(ROOM);
   });
@@ -241,6 +252,7 @@ describe('join-room', () => {
 
     expect(scheduleCollabExpiry).toHaveBeenCalledWith(ROOM);
     expect(handleCollabSocketLeft).toHaveBeenCalledWith(expect.anything(), ROOM, 'sock-1');
+    expect(refreshBreakoutOverview).toHaveBeenCalledWith(expect.anything(), ROOM);
   });
 
   it('emits user-joined to peers (tagged with the socketId) when the user was not already present', () => {

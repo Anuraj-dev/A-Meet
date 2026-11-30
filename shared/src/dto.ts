@@ -115,4 +115,6 @@ export interface RoomMetadataDto {
   description?: string;
   scheduledFor?: string;
   createdAt?: string;
+  /** Set on breakout rooms: the main meeting they were opened from. */
+  parentRoomId?: string | null;
 }

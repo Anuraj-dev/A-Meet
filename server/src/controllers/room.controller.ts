@@ -176,6 +176,7 @@ export async function getRoom(req: Request, res: Response, next: NextFunction) {
       description: room.description,
       scheduledFor: room.scheduledFor,
       createdAt: room.createdAt,
+      parentRoomId: room.parentRoomId ?? null,
     });
   } catch (err) {
     next(err);

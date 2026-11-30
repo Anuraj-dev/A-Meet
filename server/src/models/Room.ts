@@ -19,6 +19,8 @@ const roomSchema = new mongoose.Schema(
     title: { type: String, trim: true, maxlength: 200, default: '' },
     description: { type: String, trim: true, maxlength: 2000, default: '' },
     scheduledFor: { type: Date, default: null, index: true },
+    // Breakout rooms point back at the main meeting they were opened from.
+    parentRoomId: { type: String, default: null, index: true },
   },
   { timestamps: true }
 );

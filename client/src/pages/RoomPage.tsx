@@ -9,6 +9,7 @@ import type { TypographyProps } from '@mui/material';
 import {
   ContentCopy as ContentCopyIcon,
   Keyboard as KeyboardIcon,
+  MeetingRoom as BreakoutIcon,
   BlurOn as BlurIcon,
   Lock as LockIcon,
   LockOpen as LockOpenIcon,
@@ -41,6 +42,8 @@ import {
   BACKGROUND_PREF_KEY, LEGACY_BLUR_KEY, parseBackgroundChoice, type BackgroundChoice,
 } from '../utils/background-choice';
 import KnockRequests from '../components/KnockRequests';
+import BreakoutDialog from '../components/BreakoutDialog';
+import { useBreakouts } from '../hooks/useBreakouts';
 import ActivitiesPanel from '../components/ActivitiesPanel';
 import { useWhiteboard } from '../hooks/useWhiteboard';
 import WhiteboardBoard from '../components/WhiteboardBoard';
@@ -387,6 +390,20 @@ export default function RoomPage() {
     setBackground(choice);
   };
   const talkTime = useTalkTime(activeSpeaker);
+
+  // Breakout rooms: follow assignments; carry mic/camera state between rooms.
+  const mediaSnapshot = useRef({ audioOn: false, videoOn: false, videoDeviceId: devices.videoDeviceId, audioDeviceId: devices.audioDeviceId });
+  useEffect(() => {
+    mediaSnapshot.current = { audioOn: localAudioOn, videoOn: localVideoOn, videoDeviceId: devices.videoDeviceId, audioDeviceId: devices.audioDeviceId };
+  });
+  const breakoutNote = useCallback((text: string) => pushNote({ kind: 'event', variant: 'info', text, duration: 8000 }), [pushNote]);
+  const breakouts = useBreakouts(socket, { navigate, onMessage: breakoutNote, media: mediaSnapshot });
+  const [breakoutOpen, setBreakoutOpen] = useState(false);
+  const parentRoomId = roomMeta?.parentRoomId ?? null;
+  const goToRoom = (target: string) => {
+    const m = mediaSnapshot.current;
+    navigate(`/room/${target}`, { state: { fromLobby: true, startAudioOn: m.audioOn, startVideoOn: m.videoOn, videoDeviceId: m.videoDeviceId, audioDeviceId: m.audioDeviceId } });
+  };
 
   // Local recording + room-wide "who is recording" transparency.
   const [recorders, setRecorders] = useState<Array<{ id: string; name: string }>>([]);
@@ -812,6 +829,13 @@ export default function RoomPage() {
   };
 
   const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
+    ...(isHost ? [{
+      key: 'breakouts',
+      label: 'Breakout rooms',
+      secondary: breakouts.state?.active ? `${breakouts.state.rooms.length} open` : undefined,
+      icon: <BreakoutIcon fontSize="small" color={breakouts.state?.active ? 'primary' : undefined} />,
+      onClick: () => setBreakoutOpen(true),
+    }] : []),
     {
       key: 'background',
       label: 'Backgrounds and effects',
@@ -1614,6 +1638,16 @@ export default function RoomPage() {
                   }}
                 />
               )}
+              {parentRoomId && (
+                <Chip
+                  icon={<BreakoutIcon sx={{ fontSize: 14 }} />}
+                  label={isMobile ? 'Main room' : 'Breakout · Return to main room'}
+                  size="small"
+                  aria-label="Return to main room"
+                  onClick={() => goToRoom(parentRoomId)}
+                  sx={{ height: 26, cursor: 'pointer', bgcolor: 'rgba(161,66,244,0.85)', color: '#fff', fontWeight: 600, '& .MuiChip-icon': { color: '#fff' } }}
+                />
+              )}
               {roomLocked && (
                 <Tooltip title={isHost ? 'Meeting locked — click to unlock' : 'Meeting locked by the host'}>
                   <IconButton
@@ -1814,6 +1848,19 @@ export default function RoomPage() {
       </Box>
 
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {isHost && breakoutOpen && (
+        <BreakoutDialog
+          open
+          onClose={() => setBreakoutOpen(false)}
+          people={users.filter((u) => u.id !== user?.id).map((u) => ({ id: u.id, name: u.name ?? 'Participant' }))}
+          state={breakouts.state}
+          currentRoomId={roomId}
+          onOpenRooms={breakouts.open}
+          onBroadcast={breakouts.broadcast}
+          onCloseAll={breakouts.close}
+          onJoinRoom={(target) => { setBreakoutOpen(false); goToRoom(target); }}
+        />
+      )}
       <BackgroundPicker open={backgroundOpen} value={background} onChange={chooseBackground} onClose={() => setBackgroundOpen(false)} />
 
       {/* Meeting-ended snackbar */}
