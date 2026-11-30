@@ -528,6 +528,8 @@ export default function RoomPage() {
   // Local recording + room-wide "who is recording" transparency.
   const [recorders, setRecorders] = useState<Array<{ id: string; name: string }>>([]);
   const recordersRef = useRef<Array<{ id: string; name: string }>>([]);
+  // Bumped on every confirmed join (room-users), including rejoins after a reconnect.
+  const [joinEpoch, setJoinEpoch] = useState(0);
   useEffect(() => {
     const onRecording = ({ recorders: list }: { recorders: Array<{ id: string; name: string }> }) => {
       const prev = recordersRef.current;
@@ -545,7 +547,7 @@ export default function RoomPage() {
     micMuted: !localAudioOn,
     fileBase: roomId,
     onStateChange: (recording) => socket.emit('recording-state', { recording }),
-    announced: recorders.some((r) => r.id === user?.id),
+    joinEpoch,
   });
   const handleToggleRecording = async () => {
     if (recorder.recording) {
@@ -664,6 +666,7 @@ export default function RoomPage() {
 
     socket.on('room-users', (list) => {
       setUsers(list);
+      setJoinEpoch((n) => n + 1);
       // Chime for our own arrival (Meet plays the join sound when YOU enter too).
       // Only the joiner receives room-users, and we fire just once per visit.
       if (!selfJoinChimeRef.current) {

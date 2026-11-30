@@ -24,11 +24,12 @@ interface Options {
   fileBase: string;
   onStateChange?: (recording: boolean) => void;
   /**
-   * Whether the room currently lists this participant as recording. When it
-   * flips to false while capture continues (a reconnect wiped the server's
-   * record), the recording is announced again.
+   * Counts confirmed room joins (first join and every rejoin after a
+   * reconnect). Each change re-announces an active recording, since a rejoin
+   * starts the server from a clean slate and an announcement it rejected
+   * (sent before the join landed) must be sent again.
    */
-  announced?: boolean;
+  joinEpoch?: number;
 }
 
 interface Session {
@@ -52,7 +53,7 @@ interface PendingStart { cancelled: boolean }
  * screens, whiteboard) plus tab audio (everyone else) mixed with your mic, then
  * downloads a WebM when stopped. Nothing is uploaded.
  */
-export function useRecorder({ micTrack, micMuted = false, fileBase, onStateChange, announced }: Options) {
+export function useRecorder({ micTrack, micMuted = false, fileBase, onStateChange, joinEpoch }: Options) {
   const supported = typeof window !== 'undefined'
     && typeof (globalThis as { MediaRecorder?: unknown }).MediaRecorder !== 'undefined'
     && Boolean(navigator.mediaDevices?.getDisplayMedia);
@@ -177,10 +178,10 @@ export function useRecorder({ micTrack, micMuted = false, fileBase, onStateChang
     return null;
   }, [supported, micTrack, fileBase, end, finish, teardown]);
 
-  // A reconnect drops the server's record of us; say so again while capturing.
+  // Every confirmed join (re)announces an active recording to the room.
   useEffect(() => {
-    if (announced === false && session.current) onChange.current?.(true);
-  }, [announced]);
+    if (session.current) onChange.current?.(true);
+  }, [joinEpoch]);
 
   // Leaving the room (or moving to another one) mid-recording still saves what
   // was captured, and invalidates a picker that is still open.

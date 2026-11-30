@@ -289,31 +289,53 @@ describe('useRecorder', () => {
     expect(onStateChange.mock.calls.filter(([on]) => on === false)).toHaveLength(1);
   });
 
-  it('re-announces an active recording when the room no longer lists it (after a reconnect)', async () => {
+  it('re-announces an active recording after every confirmed room join', async () => {
     const onStateChange = vi.fn();
     const { result, rerender } = renderHook(
-      ({ listed }) => useRecorder({ micTrack: null, fileBase: 'room', onStateChange, announced: listed }),
-      { initialProps: { listed: false } },
+      ({ joins }) => useRecorder({ micTrack: null, fileBase: 'room', onStateChange, joinEpoch: joins }),
+      { initialProps: { joins: 1 } },
     );
     await act(async () => { await result.current.start(); });
-    rerender({ listed: true }); // server echoed us as a recorder
     onStateChange.mockClear();
 
-    rerender({ listed: false }); // socket dropped and rejoined: server forgot us
-    expect(onStateChange).toHaveBeenCalledWith(true);
+    rerender({ joins: 2 }); // reconnected and rejoined
+    expect(onStateChange).toHaveBeenCalledTimes(1);
+    expect(onStateChange).toHaveBeenLastCalledWith(true);
+
+    rerender({ joins: 3 }); // again, whatever the room listed in between
+    expect(onStateChange).toHaveBeenCalledTimes(2);
+    expect(onStateChange).toHaveBeenLastCalledWith(true);
   });
 
-  it('does not re-announce once the recording has stopped', async () => {
+  it('a rejected announcement is sent again after the next confirmed join', async () => {
+    const delivered: boolean[] = [];
+    let serverAccepts = false;
+    const onStateChange = vi.fn((on: boolean) => { if (serverAccepts) delivered.push(on); });
+    const { result, rerender } = renderHook(
+      ({ joins }) => useRecorder({ micTrack: null, fileBase: 'room', onStateChange, joinEpoch: joins }),
+      { initialProps: { joins: 1 } },
+    );
+    await act(async () => { await result.current.start(); }); // server errors: not in the room yet
+    expect(delivered).toEqual([]);
+
+    serverAccepts = true;
+    rerender({ joins: 2 });
+    expect(delivered).toEqual([true]);
+  });
+
+  it('does not announce on a join while idle or after the recording stopped', async () => {
     const onStateChange = vi.fn();
     const { result, rerender } = renderHook(
-      ({ listed }) => useRecorder({ micTrack: null, fileBase: 'room', onStateChange, announced: listed }),
-      { initialProps: { listed: false } },
+      ({ joins }) => useRecorder({ micTrack: null, fileBase: 'room', onStateChange, joinEpoch: joins }),
+      { initialProps: { joins: 1 } },
     );
+    rerender({ joins: 2 });
+    expect(onStateChange).not.toHaveBeenCalled();
+
     await act(async () => { await result.current.start(); });
-    rerender({ listed: true });
     act(() => result.current.stop());
     onStateChange.mockClear();
-    rerender({ listed: false });
+    rerender({ joins: 3 });
     expect(onStateChange).not.toHaveBeenCalled();
   });
 
