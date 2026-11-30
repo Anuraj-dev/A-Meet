@@ -36,6 +36,10 @@ import { useCollab } from '../hooks/useCollab';
 import { formatDuration, useTalkTime } from '../hooks/useTalkTime';
 import { useRecorder } from '../hooks/useRecorder';
 import { useHandQueue } from '../hooks/useHandQueue';
+import BackgroundPicker from '../components/BackgroundPicker';
+import {
+  BACKGROUND_PREF_KEY, LEGACY_BLUR_KEY, parseBackgroundChoice, type BackgroundChoice,
+} from '../utils/background-choice';
 import KnockRequests from '../components/KnockRequests';
 import ActivitiesPanel from '../components/ActivitiesPanel';
 import { useWhiteboard } from '../hooks/useWhiteboard';
@@ -69,7 +73,6 @@ import { downloadTranscript, mergeTranscriptEntries } from '../utils/transcript'
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '👏', '🎉'];
 const TRANSCRIPT_CONSENT_KEY = 'ameet:transcription-consent-v2';
-const BLUR_PREF_KEY = 'ameet:background-blur';
 
 type ActivePanel = 'chat' | 'people' | 'transcript' | 'activities' | null;
 type ContributorViewState = {
@@ -342,30 +345,45 @@ export default function RoomPage() {
     setVideoEffect,
   } = useMediasoup(roomId, devices);
 
-  // Background blur (lazy-loads the segmentation model on first use).
-  const [blurOn, setBlurOn] = useState(() => {
-    try { return localStorage.getItem(BLUR_PREF_KEY) === 'on'; } catch { return false; }
+  // Backgrounds & effects (lazy-loads the segmentation model on first use).
+  const [background, setBackground] = useState<BackgroundChoice>(() => {
+    try { return parseBackgroundChoice(localStorage.getItem(BACKGROUND_PREF_KEY), localStorage.getItem(LEGACY_BLUR_KEY)); }
+    catch { return { kind: 'none' }; }
   });
-  const [blurLoading, setBlurLoading] = useState(false);
+  const [backgroundOpen, setBackgroundOpen] = useState(false);
+  const [backgroundLoading, setBackgroundLoading] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    if (!blurOn) { void setVideoEffect(null); return undefined; }
+    if (background.kind === 'none') { void setVideoEffect(null); return undefined; }
+    const loadImage = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    });
     void import('../services/background-blur')
-      .then(({ createBackgroundBlur }) => createBackgroundBlur())
+      .then(async ({ createBackgroundEffect, renderPreset }) => {
+        if (background.kind === 'blur') return createBackgroundEffect({ mode: 'blur', blurPx: background.strength === 'light' ? 6 : 14 });
+        const image = background.kind === 'preset' ? renderPreset(background.id) : await loadImage(background.dataUrl);
+        if (!image) throw new Error('Unknown background');
+        return createBackgroundEffect({ mode: 'image', image });
+      })
       .then((effect) => { if (!cancelled) return setVideoEffect(effect); return undefined; })
       .catch(() => {
         if (cancelled) return;
-        setBlurOn(false);
-        pushNote({ kind: 'event', variant: 'info', text: "Background blur isn't available in this browser" });
+        setBackground({ kind: 'none' });
+        pushNote({ kind: 'event', variant: 'info', text: "Background effects aren't available in this browser" });
       })
-      .finally(() => { if (!cancelled) setBlurLoading(false); });
+      .finally(() => { if (!cancelled) setBackgroundLoading(false); });
     return () => { cancelled = true; };
-  }, [blurOn, setVideoEffect, pushNote]);
-  const toggleBlur = () => {
-    const next = !blurOn;
-    try { localStorage.setItem(BLUR_PREF_KEY, next ? 'on' : 'off'); } catch { /* session only */ }
-    setBlurLoading(next);
-    setBlurOn(next);
+  }, [background, setVideoEffect, pushNote]);
+  const chooseBackground = (choice: BackgroundChoice) => {
+    try {
+      localStorage.setItem(BACKGROUND_PREF_KEY, JSON.stringify(choice));
+      localStorage.removeItem(LEGACY_BLUR_KEY);
+    } catch { /* too large (custom image) or storage blocked — session only */ }
+    setBackgroundLoading(choice.kind !== 'none');
+    setBackground(choice);
   };
   const talkTime = useTalkTime(activeSpeaker);
 
@@ -787,11 +805,11 @@ export default function RoomPage() {
 
   const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
     {
-      key: 'blur',
-      label: blurOn ? 'Turn off background blur' : 'Blur my background',
-      secondary: blurLoading ? 'Loading…' : blurOn ? 'On' : undefined,
-      icon: <BlurIcon fontSize="small" color={blurOn ? 'primary' : undefined} />,
-      onClick: toggleBlur,
+      key: 'background',
+      label: 'Backgrounds and effects',
+      secondary: backgroundLoading ? 'Loading…' : background.kind === 'none' ? undefined : background.kind === 'blur' ? 'Blur on' : 'Background on',
+      icon: <BlurIcon fontSize="small" color={background.kind === 'none' ? undefined : 'primary'} />,
+      onClick: () => setBackgroundOpen(true),
     },
     ...(isHost ? [{
       key: 'lock',
@@ -1785,6 +1803,7 @@ export default function RoomPage() {
       </Box>
 
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <BackgroundPicker open={backgroundOpen} value={background} onChange={chooseBackground} onClose={() => setBackgroundOpen(false)} />
 
       {/* Meeting-ended snackbar */}
       <Snackbar open={meetingEndedSnack} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>

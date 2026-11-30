@@ -33,6 +33,51 @@ async function edgeEnergy(page) {
   });
 }
 
+async function chooseBackground(page, label) {
+  await page.getByRole('button', { name: 'More options' }).click();
+  await page.getByRole('menuitem', { name: /Backgrounds and effects/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Backgrounds and effects' });
+  await dialog.getByRole('button', { name: label, exact: true }).click();
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(dialog).toBeHidden();
+}
+
+// Mean colour of the displayed local frame.
+async function meanColour(page) {
+  return page.evaluate(() => {
+    const video = [...document.querySelectorAll('video')].find((v) => v.videoWidth > 0);
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 36;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(video, 0, 0, 64, 36);
+    const { data } = ctx.getImageData(0, 0, 64, 36);
+    const sum = [0, 0, 0];
+    for (let i = 0; i < data.length; i += 4) { sum[0] += data[i]; sum[1] += data[i + 1]; sum[2] += data[i + 2]; }
+    const n = data.length / 4;
+    return { r: sum[0] / n, g: sum[1] / n, b: sum[2] / n };
+  });
+}
+
+test('a preset background replaces the camera background', async ({ browser }) => {
+  const { pageA, close } = await createPeers(browser, { users: [user, other] });
+  await pageA.goto('/');
+  await pageA.getByRole('button', { name: 'New meeting' }).click();
+  await pageA.waitForURL(/\/room\//);
+  await pageA.getByRole('button', { name: 'Turn on camera' }).click();
+  await expect.poll(async () => (await meanColour(pageA)).g, { timeout: 15_000 }).toBeGreaterThan(80);
+  const before = await meanColour(pageA);
+  expect(before.g).toBeGreaterThan(before.b); // fake camera is green
+
+  await chooseBackground(pageA, 'Ocean');
+  await expect.poll(async () => { const c = await meanColour(pageA); return c.b - c.g; }, { timeout: 30_000 }).toBeGreaterThan(10);
+
+  // The choice survives a reload.
+  await pageA.reload();
+  await pageA.getByRole('button', { name: 'Turn on camera' }).click();
+  await expect.poll(async () => { const c = await meanColour(pageA); return c.b - c.g; }, { timeout: 30_000 }).toBeGreaterThan(10);
+  await close();
+});
+
 test('turning on background blur blurs the outgoing camera', async ({ browser }) => {
   const { pageA, close } = await createPeers(browser, { users: [user, other] });
   await pageA.goto('/');
@@ -41,14 +86,12 @@ test('turning on background blur blurs the outgoing camera', async ({ browser })
   await pageA.getByRole('button', { name: 'Turn on camera' }).click();
   await expect.poll(() => edgeEnergy(pageA), { timeout: 15_000 }).toBeGreaterThan(100);
 
-  await pageA.getByRole('button', { name: 'More options' }).click();
-  await pageA.getByRole('menuitem', { name: /Blur my background/ }).click();
+  await chooseBackground(pageA, 'Blur');
 
   await expect.poll(() => edgeEnergy(pageA), { timeout: 30_000 }).toBeLessThan(10);
 
   // Turning it off restores the sharp camera.
-  await pageA.getByRole('button', { name: 'More options' }).click();
-  await pageA.getByRole('menuitem', { name: /Turn off background blur/ }).click();
+  await chooseBackground(pageA, 'No effect');
   await expect.poll(() => edgeEnergy(pageA), { timeout: 15_000 }).toBeGreaterThan(100);
   await close();
 });

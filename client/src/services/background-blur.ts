@@ -20,6 +20,84 @@ export function maskToAlpha(mask: Float32Array, out: Uint8ClampedArray) {
   }
 }
 
+/** Cover-fit an iw×ih image into a w×h frame (centred, cropped). */
+export function coverRect(iw: number, ih: number, w: number, h: number) {
+  const scale = Math.max(w / iw, h / ih);
+  const dw = iw * scale; const dh = ih * scale;
+  return { x: (w - dw) / 2, y: (h - dh) / 2, w: dw, h: dh };
+}
+
+/** Built-in backgrounds, painted procedurally (no image assets to license). */
+export const BACKGROUND_PRESETS: ReadonlyArray<{
+  id: string; label: string; paint: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
+}> = [
+  {
+    id: 'dusk', label: 'Dusk',
+    paint(ctx, w, h) {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#1e1b4b'); g.addColorStop(0.55, '#7c3aed'); g.addColorStop(1, '#f97316');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    },
+  },
+  {
+    id: 'ocean', label: 'Ocean',
+    paint(ctx, w, h) {
+      const g = ctx.createLinearGradient(0, 0, w, h);
+      g.addColorStop(0, '#0f766e'); g.addColorStop(1, '#1e3a8a');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+      const r = ctx.createRadialGradient(w * 0.8, h * 0.2, 0, w * 0.8, h * 0.2, w * 0.6);
+      r.addColorStop(0, 'rgba(255,255,255,0.25)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = r; ctx.fillRect(0, 0, w, h);
+    },
+  },
+  {
+    id: 'studio', label: 'Studio',
+    paint(ctx, w, h) {
+      const r = ctx.createRadialGradient(w / 2, h * 0.45, h * 0.05, w / 2, h * 0.45, w * 0.75);
+      r.addColorStop(0, '#4b5563'); r.addColorStop(1, '#0b0f17');
+      ctx.fillStyle = r; ctx.fillRect(0, 0, w, h);
+    },
+  },
+  {
+    id: 'office', label: 'Office',
+    paint(ctx, w, h) {
+      ctx.fillStyle = '#e7e2d8'; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#cfc6b6';
+      for (let i = 0; i < 6; i += 1) ctx.fillRect((i * w) / 6 + w / 30, h * 0.12, w / 10, h * 0.5);
+      ctx.fillStyle = '#8b6f4e'; ctx.fillRect(0, h * 0.78, w, h * 0.22);
+    },
+  },
+  {
+    id: 'forest', label: 'Forest',
+    paint(ctx, w, h) {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#bbf7d0'); g.addColorStop(0.5, '#15803d'); g.addColorStop(1, '#052e16');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = 'rgba(5,46,22,0.55)';
+      for (let i = 0; i < 9; i += 1) {
+        const x = (i / 8) * w; const tw = w / 9;
+        ctx.beginPath(); ctx.moveTo(x, h * 0.25); ctx.lineTo(x - tw, h); ctx.lineTo(x + tw, h); ctx.fill();
+      }
+    },
+  },
+];
+
+export type BackgroundOptions =
+  | { mode: 'blur'; blurPx?: number }
+  | { mode: 'image'; image: CanvasImageSource & { width: number; height: number } };
+
+/** Render a preset to an off-screen canvas usable as a background image. */
+export function renderPreset(id: string, w = 1280, h = 720) {
+  const preset = BACKGROUND_PRESETS.find((p) => p.id === id);
+  if (!preset) return null;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  preset.paint(ctx, w, h);
+  return c;
+}
+
 type Segmenter = import('@mediapipe/tasks-vision').ImageSegmenter;
 let segmenterPromise: Promise<Segmenter> | null = null;
 
@@ -52,7 +130,8 @@ function makeCanvas(w: number, h: number): Canvas2D {
 const ctx2d = (c: Canvas2D) => c.getContext('2d') as CanvasRenderingContext2D;
 
 /** One frame compositor, sized lazily to the incoming frames. */
-function createCompositor(segmenter: Segmenter, blurPx: number) {
+function createCompositor(segmenter: Segmenter, opts: BackgroundOptions) {
+  const blurPx = opts.mode === 'blur' ? opts.blurPx ?? 12 : 0;
   let w = 0; let h = 0;
   let out: Canvas2D; let person: Canvas2D; let small: Canvas2D; let maskC: Canvas2D | null = null;
   let maskData: ImageData | null = null;
@@ -90,7 +169,10 @@ function createCompositor(segmenter: Segmenter, blurPx: number) {
       }
 
       const o = ctx2d(out);
-      if (supportsFilter) {
+      if (opts.mode === 'image') {
+        const r = coverRect(opts.image.width, opts.image.height, w, h);
+        o.drawImage(opts.image, r.x, r.y, r.w, r.h);
+      } else if (supportsFilter) {
         o.filter = `blur(${blurPx}px)`;
         // Overdraw so the blur doesn't pull dark edges in.
         o.drawImage(source, -blurPx, -blurPx, w + 2 * blurPx, h + 2 * blurPx);
@@ -117,7 +199,7 @@ function createCompositor(segmenter: Segmenter, blurPx: number) {
 interface Pipeline { track: MediaStreamTrack; stop: () => void }
 
 // Chromium: insertable streams keep processing in background tabs.
-function insertablePipeline(raw: MediaStreamTrack, segmenter: Segmenter, blurPx: number): Pipeline | null {
+function insertablePipeline(raw: MediaStreamTrack, segmenter: Segmenter, opts: BackgroundOptions): Pipeline | null {
   const W = window as unknown as {
     MediaStreamTrackProcessor?: new (o: { track: MediaStreamTrack }) => { readable: ReadableStream<VideoFrame> };
     MediaStreamTrackGenerator?: new (o: { kind: 'video' }) => MediaStreamTrack & { writable: WritableStream<VideoFrame> };
@@ -125,7 +207,7 @@ function insertablePipeline(raw: MediaStreamTrack, segmenter: Segmenter, blurPx:
   if (!W.MediaStreamTrackProcessor || !W.MediaStreamTrackGenerator || typeof VideoFrame === 'undefined' || typeof OffscreenCanvas === 'undefined') return null;
   const processor = new W.MediaStreamTrackProcessor({ track: raw });
   const generator = new W.MediaStreamTrackGenerator({ kind: 'video' });
-  const comp = createCompositor(segmenter, blurPx);
+  const comp = createCompositor(segmenter, opts);
   const abort = new AbortController();
   const transform = new TransformStream<VideoFrame, VideoFrame>({
     transform(frame, controller) {
@@ -146,7 +228,7 @@ function insertablePipeline(raw: MediaStreamTrack, segmenter: Segmenter, blurPx:
 }
 
 // Everywhere else: hidden <video> → canvas → captureStream.
-function canvasPipeline(raw: MediaStreamTrack, segmenter: Segmenter, blurPx: number): Pipeline {
+function canvasPipeline(raw: MediaStreamTrack, segmenter: Segmenter, opts: BackgroundOptions): Pipeline {
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
@@ -154,7 +236,7 @@ function canvasPipeline(raw: MediaStreamTrack, segmenter: Segmenter, blurPx: num
   void video.play().catch(() => {});
   const visible = document.createElement('canvas');
   const vctx = visible.getContext('2d')!;
-  const comp = createCompositor(segmenter, blurPx);
+  const comp = createCompositor(segmenter, opts);
   const settings = raw.getSettings();
   visible.width = settings.width ?? 640;
   visible.height = settings.height ?? 480;
@@ -180,13 +262,18 @@ function canvasPipeline(raw: MediaStreamTrack, segmenter: Segmenter, blurPx: num
 
 /** Load the model (once) and return a VideoEffect for useMediasoup. */
 export async function createBackgroundBlur({ blurPx = 12 }: { blurPx?: number } = {}): Promise<VideoEffect> {
+  return createBackgroundEffect({ mode: 'blur', blurPx });
+}
+
+/** Blur or replace the background. */
+export async function createBackgroundEffect(opts: BackgroundOptions): Promise<VideoEffect> {
   segmenterPromise ??= loadSegmenter().catch((err) => { segmenterPromise = null; throw err; });
   const segmenter = await segmenterPromise;
   let current: Pipeline | null = null;
   return {
     apply(raw) {
       current?.stop();
-      current = insertablePipeline(raw, segmenter, blurPx) ?? canvasPipeline(raw, segmenter, blurPx);
+      current = insertablePipeline(raw, segmenter, opts) ?? canvasPipeline(raw, segmenter, opts);
       return current.track;
     },
     detach() {
