@@ -726,3 +726,54 @@ describe('transcript-stop', () => {
     expect(cb).toHaveBeenCalledWith({ ok: true, state: expect.anything() });
   });
 });
+
+describe('chat reactions and pins', () => {
+  it('a reaction to a public message reaches the room', async () => {
+    const { handlers, ioEmits } = setup({ ...USER, id: 'user-react' }, 'sock-r');
+    getUserRoom.mockReturnValue(ROOM);
+    const ack = vi.fn();
+    handlers['chat-message']({ text: 'react to me' }, ack);
+    const { messageId } = ack.mock.calls[0][0];
+
+    handlers['chat-react']({ messageId, emoji: '🎉' });
+
+    expect(ioEmits).toContainEqual({
+      target: ROOM, event: 'chat-reactions',
+      payload: { messageId, reactions: { '🎉': [{ id: 'user-react', name: USER.name }] } },
+    });
+  });
+
+  it('a reaction to a private message reaches only its two people', () => {
+    const { handlers, ioEmits } = setup({ ...USER, id: 'user-pr' }, 'sock-pr');
+    getUserRoom.mockReturnValue(ROOM);
+    getRoomSockets.mockReturnValue([['sock-pr', { ...USER, id: 'user-pr' }], ['sock-b', { id: 'user-b', name: 'B' }], ['sock-c', { id: 'user-c', name: 'C' }]]);
+    const ack = vi.fn();
+    handlers['chat-message']({ text: 'psst', to: 'user-b' }, ack);
+    const { messageId } = ack.mock.calls[0][0];
+
+    handlers['chat-react']({ messageId, emoji: '👍' });
+
+    const targets = ioEmits.filter((e) => e.event === 'chat-reactions').map((e) => e.target).sort();
+    expect(targets).toEqual(['sock-b', 'sock-pr']);
+  });
+
+  it('only the admin pins; joiners get the pinned message', async () => {
+    const { handlers, ioEmits, socket, socketEmits } = setup({ ...USER, id: 'user-pin' }, 'sock-pin');
+    getUserRoom.mockReturnValue(ROOM);
+    const ack = vi.fn();
+    handlers['chat-message']({ text: 'agenda: ship it' }, ack);
+    const { messageId } = ack.mock.calls[0][0];
+
+    isRoomAdmin.mockReturnValueOnce(false);
+    const denied = await new Promise((resolve) => handlers['chat-pin']({ messageId }, resolve));
+    expect(denied.error).toMatch(/admin/i);
+
+    const ok = await new Promise((resolve) => handlers['chat-pin']({ messageId }, resolve));
+    expect(ok).toEqual({ ok: true });
+    expect(ioEmits).toContainEqual(expect.objectContaining({ target: ROOM, event: 'chat-pinned', payload: expect.objectContaining({ text: 'agenda: ship it' }) }));
+
+    handlers['join-room'](ROOM);
+    expect(socketEmits).toContainEqual(expect.objectContaining({ event: 'chat-pinned', payload: expect.objectContaining({ id: messageId }) }));
+    void socket;
+  });
+});

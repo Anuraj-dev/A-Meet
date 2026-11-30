@@ -107,6 +107,10 @@ export interface ServerToClientEvents extends WebRtcServerToClientEvents, Collab
   'user-joined': (user: RoomUser) => void;
   'user-left': (user: RoomUser) => void;
   'chat-message': (message: ChatMessagePayload) => void;
+  /** Full reaction set for one message (sent to the message's audience only). */
+  'chat-reactions': (payload: { messageId: string; reactions: Record<string, Array<{ id: string; name: string }>> }) => void;
+  /** The admin-pinned message (null = unpinned); also sent to joiners. */
+  'chat-pinned': (message: ChatMessagePayload | null) => void;
   'transcript-snapshot': (snapshot: TranscriptSnapshot) => void;
   'transcript-state': (state: TranscriptState) => void;
   'transcript-segment': (entry: TranscriptEntry) => void;
@@ -121,6 +125,8 @@ export interface ServerToClientEvents extends WebRtcServerToClientEvents, Collab
 export interface RoomClientToServerEvents extends CollabClientToServerEvents {
   'join-room': (roomId: string) => void;
   'leave-room': (roomId?: string) => void;
+  'chat-react': (payload: { messageId: string; emoji: string }) => void;
+  'chat-pin': (payload: { messageId: string | null }, callback: (response: SocketAck<{ ok: true }>) => void) => void;
   'chat-message': (payload: { text: string; to?: string }, callback: (response: SendChatMessageAck) => void) => void;
   'transcript-start': (payload: Record<string, never>, callback: (response: TranscriptControlAck) => void) => void;
   'transcript-stop': (payload: Record<string, never>, callback: (response: TranscriptControlAck) => void) => void;

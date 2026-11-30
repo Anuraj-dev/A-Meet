@@ -1122,3 +1122,51 @@ describe('ChatPanel — private messages', () => {
     expect(onRecipientChange).toHaveBeenCalledWith('bob');
   });
 });
+
+describe('ChatPanel — reactions and pins', () => {
+  const base = {
+    input: '', setInput: vi.fn(), onSend: vi.fn((e: FormEvent) => e.preventDefault()), sending: false,
+    currentUserId: 'me', onClose: vi.fn(),
+  };
+  const message = { type: 'chat' as const, id: 'm1', text: 'ship friday?', ts: 0, sender: { id: 'bob', name: 'Bob' } };
+  const wrap = (ui: React.ReactElement) => render(<ThemeProvider theme={theme}>{ui}</ThemeProvider>);
+
+  it('shows reaction counts and toggles yours', () => {
+    const onReact = vi.fn();
+    wrap(<ChatPanel {...base} onReact={onReact} messages={[{ ...message, reactions: { '👍': [{ id: 'me', name: 'Me' }, { id: 'cara', name: 'Cara' }] } }]} />);
+    const chip = screen.getByRole('button', { name: /👍 2/ });
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(chip);
+    expect(onReact).toHaveBeenCalledWith('m1', '👍');
+  });
+
+  it('adds a new reaction from the picker', () => {
+    const onReact = vi.fn();
+    wrap(<ChatPanel {...base} onReact={onReact} messages={[message]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add reaction to message from Bob' }));
+    fireEvent.click(screen.getByRole('button', { name: 'React 🎉' }));
+    expect(onReact).toHaveBeenCalledWith('m1', '🎉');
+  });
+
+  it('shows the pinned message to everyone', () => {
+    wrap(<ChatPanel {...base} messages={[]} pinned={{ ...message }} />);
+    const banner = screen.getByRole('region', { name: 'Pinned message' });
+    expect(banner).toHaveTextContent('ship friday?');
+    expect(screen.queryByRole('button', { name: /unpin/i })).not.toBeInTheDocument();
+  });
+
+  it('the admin pins a message and can unpin it', () => {
+    const onPin = vi.fn();
+    const { rerender } = wrap(<ChatPanel {...base} canPin onPin={onPin} messages={[message]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pin message from Bob' }));
+    expect(onPin).toHaveBeenCalledWith('m1');
+    rerender(<ThemeProvider theme={theme}><ChatPanel {...base} canPin onPin={onPin} messages={[message]} pinned={message} /></ThemeProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Unpin message' }));
+    expect(onPin).toHaveBeenCalledWith(null);
+  });
+
+  it('private messages cannot be pinned', () => {
+    wrap(<ChatPanel {...base} canPin onPin={vi.fn()} messages={[{ ...message, to: { id: 'me', name: 'Me' } }]} />);
+    expect(screen.queryByRole('button', { name: /pin message/i })).not.toBeInTheDocument();
+  });
+});

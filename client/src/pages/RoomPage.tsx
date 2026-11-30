@@ -147,6 +147,18 @@ export default function RoomPage() {
   const [chatError, setChatError] = useState('');
   const [chatSendPending, setChatSendPending] = useState(false);
   const [chatRecipientId, setChatRecipientId] = useState<string | null>(null);
+  const [pinnedMessage, setPinnedMessage] = useState<ChatMessage | null>(null);
+  useEffect(() => {
+    const onReactions = ({ messageId, reactions }: { messageId: string; reactions: ChatMessage['reactions'] }) => {
+      setMessages((prev) => prev.map((m) => (m.type === 'chat' && m.id === messageId ? { ...m, reactions } : m)));
+    };
+    const onPinned = (msg: { id: string; sender: ChatMessage['sender']; text: string; sentAt: number } | null) => {
+      setPinnedMessage(msg ? { type: 'chat', id: msg.id, sender: msg.sender, text: msg.text, ts: msg.sentAt } : null);
+    };
+    socket.on('chat-reactions', onReactions);
+    socket.on('chat-pinned', onPinned);
+    return () => { socket.off('chat-reactions', onReactions); socket.off('chat-pinned', onPinned); };
+  }, []);
   // Single right rail: only one of Chat / People / Transcript is open at a time (Meet-style).
   const [activePanel, setActivePanel] = useState<ActivePanel>(null); // 'chat' | 'people' | 'transcript' | null
   const showChat = activePanel === 'chat';
@@ -697,6 +709,12 @@ export default function RoomPage() {
   };
   const handleTogglePeople = () => {
     setActivePanel((p) => (p === 'people' ? null : 'people'));
+  };
+  const handleChatReact = (messageId: string, emoji: string) => socket.emit('chat-react', { messageId, emoji });
+  const handleChatPin = (messageId: string | null) => {
+    socket.emit('chat-pin', { messageId }, (response) => {
+      if (response && 'error' in response && response.error) pushNote({ kind: 'event', variant: 'info', text: response.error });
+    });
   };
   const handleToggleActivities = () => {
     setActivePanel((p) => (p === 'activities' ? null : 'activities'));
@@ -1820,6 +1838,10 @@ export default function RoomPage() {
             recipients={chatRecipients}
             recipientId={chatRecipients.some((r) => r.id === chatRecipientId) ? chatRecipientId : null}
             onRecipientChange={setChatRecipientId}
+            onReact={handleChatReact}
+            pinned={pinnedMessage}
+            canPin={isHost}
+            onPin={handleChatPin}
           />
         )}
         {showPeople && (

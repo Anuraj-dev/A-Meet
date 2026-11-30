@@ -8,6 +8,7 @@ import {
 import { canEnter, isLocked } from '../rooms/room-access.js';
 import { emitBreakoutSnapshot, refreshBreakoutOverview, registerBreakoutHandlers } from './breakout-handlers.js';
 import { recordJoin, recordLeave } from '../rooms/attendance.js';
+import { getPinned, pinMessage, recordMessage, toggleReaction } from './chat-extras.js';
 import {
   cancelCollabExpiry, emitCollabSnapshot, handleCollabSocketLeft, registerCollabHandlers, scheduleCollabExpiry,
 } from './collab-handlers.js';
@@ -112,6 +113,8 @@ export function registerHandlers(io: Server) {
       });
       emitCollabSnapshot(socket, roomId);
       emitSummarySnapshot(socket, roomId);
+      const pinnedMessage = getPinned(roomId);
+      if (pinnedMessage) socket.emit('chat-pinned', pinnedMessage);
       void emitAccessSnapshot(socket, roomId);
       void emitBreakoutSnapshot(socket, roomId);
       refreshBreakoutOverview(io, roomId);
@@ -189,18 +192,21 @@ export function registerHandlers(io: Server) {
           id: messageId, kind: 'text' as const, sender: socket.user, text, sentAt: Date.now(),
           to: { id: recipient.id, name: recipient.name },
         };
+        recordMessage(roomId, message, [socket.user.id, recipient.id]);
         for (const [sid, u] of sockets) {
           if (u.id === socket.user.id || u.id === recipient.id) io.to(sid).emit('chat-message', message);
         }
         return callback?.({ ok: true, messageId });
       }
-      io.to(roomId).emit('chat-message', {
+      const message = {
         id: messageId,
-        kind: 'text',
+        kind: 'text' as const,
         sender: socket.user,
         text,
         sentAt: Date.now(),
-      });
+      };
+      recordMessage(roomId, message, null);
+      io.to(roomId).emit('chat-message', message);
       return callback?.({ ok: true, messageId });
     }, {
       cost: (payload: unknown) => chatMessageTokenCost(payload),
@@ -210,6 +216,35 @@ export function registerHandlers(io: Server) {
         message: 'Rate limit exceeded — slow down and try again.',
         retryAfterMs,
       }),
+    }));
+
+    socket.on('chat-react', socketRateLimiter.guard(socket, 'chat', 'chat-react', (payload: unknown) => {
+      const roomId = getUserRoom(socket.id);
+      if (!roomId || !payload || typeof payload !== 'object') return;
+      const { messageId, emoji } = payload as { messageId?: unknown; emoji?: unknown };
+      const result = toggleReaction(roomId, socket.user, messageId, emoji);
+      if ('error' in result) return;
+      const event = { messageId: messageId as string, reactions: result.reactions };
+      if (!result.audience) { io.to(roomId).emit('chat-reactions', event); return; }
+      for (const [sid, u] of getRoomSockets(roomId)) {
+        if (result.audience.includes(u.id)) io.to(sid).emit('chat-reactions', event);
+      }
+    }));
+
+    socket.on('chat-pin', socketRateLimiter.guard(socket, 'chat', 'chat-pin', async (...args: unknown[]) => {
+      const maybeAck = args.at(-1);
+      const ack = typeof maybeAck === 'function' ? maybeAck as (r: unknown) => void : () => {};
+      const roomId = getUserRoom(socket.id);
+      if (!roomId) return ack({ error: 'Join the meeting first' });
+      try {
+        const room = await Room.findOne({ roomId }).select('host admin').lean();
+        if (!isRoomAdmin(room, socket.user.id)) return ack({ error: 'Only the meeting admin can pin messages' });
+      } catch { return ack({ error: 'Could not pin right now' }); }
+      const { messageId } = (args[0] ?? {}) as { messageId?: unknown };
+      const result = pinMessage(roomId, messageId ?? null);
+      if ('error' in result) return ack(result);
+      io.to(roomId).emit('chat-pinned', result.pinned);
+      return ack({ ok: true });
     }));
 
     // Shared transcription is host-controlled and server-authoritative. Clients

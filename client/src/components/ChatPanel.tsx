@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  Avatar, Box, Button, Chip, IconButton, InputAdornment, Link, MenuItem, Modal, Select, TextField, Tooltip, Typography,
+  Avatar, Box, Button, Chip, IconButton, InputAdornment, Link, MenuItem, Modal, Popover, Select, TextField, Tooltip, Typography,
   useMediaQuery,
 } from '@mui/material';
 import {
@@ -9,6 +9,9 @@ import {
   ContentCopy as ContentCopyIcon,
   ErrorOutlineOutlined as ErrorOutlineIcon,
   Lock as LockIcon,
+  AddReactionOutlined as AddReactionIcon,
+  PushPin as PinIcon,
+  PushPinOutlined as PinOutlineIcon,
   Reply as ReplyIcon,
   Send as SendIcon,
 } from '@mui/icons-material';
@@ -19,7 +22,11 @@ export interface ChatMessage {
   id?: string; kind?: 'text'; type?: 'event' | 'chat'; text: string; ts: string | number | Date; sender?: ChatSender;
   /** Private message recipient (only sender + recipient ever receive these). */
   to?: { id: string; name: string };
+  /** emoji → people who reacted. */
+  reactions?: Record<string, Array<{ id: string; name: string }>>;
 }
+
+const CHAT_REACTION_SET = ['👍', '❤️', '😂', '😮', '🎉', '🙏'] as const;
 const CHAT_MESSAGE_LIMIT = 16_000;
 const CHAT_COUNTER_THRESHOLD = 14_000;
 /** Collapse when text exceeds this many characters (spec: ~800). */
@@ -265,6 +272,11 @@ interface ChatPanelProps {
   /** null = everyone. */
   recipientId?: string | null;
   onRecipientChange?: (id: string | null) => void;
+  onReact?: (messageId: string, emoji: string) => void;
+  pinned?: ChatMessage | null;
+  /** Meeting admin: may pin/unpin public messages. */
+  canPin?: boolean;
+  onPin?: (messageId: string | null) => void;
 }
 
 type CopyFeedback = { key: string; status: 'copied' | 'failed' };
@@ -302,7 +314,9 @@ function messageKey(msg: ChatMessage): string {
 export default function ChatPanel({
   messages, input, setInput, onSend, sendError, sending, currentUserId, onClose,
   recipients = [], recipientId = null, onRecipientChange,
+  onReact, pinned = null, canPin = false, onPin,
 }: ChatPanelProps) {
+  const [reactAnchor, setReactAnchor] = useState<{ el: HTMLElement; messageId: string } | null>(null);
   const recipient = recipients.find((r) => r.id === recipientId) ?? null;
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -435,6 +449,29 @@ export default function ChatPanel({
         </Tooltip>
       </Box>
 
+      {pinned && (
+        <Box
+          role="region"
+          aria-label="Pinned message"
+          sx={{ mx: 2, mt: 1, px: 1.5, py: 1, borderRadius: 2, bgcolor: 'rgba(255,255,255,0.06)', border: '1px solid', borderColor: 'divider', display: 'flex', gap: 1, alignItems: 'flex-start' }}
+        >
+          <PinIcon sx={{ fontSize: 16, mt: 0.25, color: 'primary.main' }} />
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+              Pinned · {pinned.sender?.name ?? 'Someone'}
+            </Typography>
+            <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 4, overflow: 'hidden' }}>
+              {linkifyMessageText(pinned.text)}
+            </Typography>
+          </Box>
+          {canPin && onPin && (
+            <Tooltip title="Unpin">
+              <IconButton size="small" aria-label="Unpin message" onClick={() => onPin(null)}><CloseIcon sx={{ fontSize: 16 }} /></IconButton>
+            </Tooltip>
+          )}
+        </Box>
+      )}
+
       {/* Messages — role="log" so assistive tech politely announces new entries */}
       <Box role="log" aria-label="Chat messages" sx={{ flex: 1, overflowY: 'auto', px: 2, py: 1.5 }}>
         {messages.length === 0 && (
@@ -559,7 +596,58 @@ export default function ChatPanel({
                 >
                   {formatTime(msg.ts)}
                 </Typography>
+                {msg.reactions && Object.keys(msg.reactions).length > 0 && (
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.25, justifyContent: isMe ? 'flex-end' : 'flex-start' }}>
+                    {Object.entries(msg.reactions).map(([emoji, people]) => {
+                      const mine = people.some((p) => p.id === currentUserId);
+                      return (
+                        <Tooltip key={emoji} title={people.map((p) => p.name).join(', ')}>
+                          <Box
+                            component="button"
+                            type="button"
+                            aria-pressed={mine}
+                            aria-label={`${emoji} ${people.length}`}
+                            onClick={() => msg.id && onReact?.(msg.id, emoji)}
+                            sx={{
+                              display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 0.75, py: 0.1, borderRadius: 999,
+                              border: '1px solid', borderColor: mine ? 'primary.main' : 'divider', cursor: onReact ? 'pointer' : 'default',
+                              bgcolor: mine ? 'rgba(26,115,232,0.18)' : 'rgba(255,255,255,0.05)', color: 'text.primary', fontSize: 12,
+                            }}
+                          >
+                            <span aria-hidden>{emoji}</span>{people.length}
+                          </Box>
+                        </Tooltip>
+                      );
+                    })}
+                  </Box>
+                )}
               </Box>
+              {onReact && msg.id && (
+                <Tooltip title="Add reaction">
+                  <IconButton
+                    className="chat-copy-btn"
+                    size="small"
+                    aria-label={`Add reaction to message from ${from}`}
+                    onClick={(e) => setReactAnchor({ el: e.currentTarget, messageId: msg.id! })}
+                    sx={{ alignSelf: 'center', opacity: 0, transition: 'opacity 0.15s ease', color: 'text.secondary', width: 28, height: 28, '&:focus-visible': { opacity: 1 } }}
+                  >
+                    <AddReactionIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {canPin && onPin && msg.id && !msg.to && pinned?.id !== msg.id && (
+                <Tooltip title="Pin for everyone">
+                  <IconButton
+                    className="chat-copy-btn"
+                    size="small"
+                    aria-label={`Pin message from ${from}`}
+                    onClick={() => onPin(msg.id!)}
+                    sx={{ alignSelf: 'center', opacity: 0, transition: 'opacity 0.15s ease', color: 'text.secondary', width: 28, height: 28, '&:focus-visible': { opacity: 1 } }}
+                  >
+                    <PinOutlineIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
               {!isMe && onRecipientChange && msg.sender?.id && recipients.some((r) => r.id === msg.sender?.id) && (
                 <Tooltip title={`Reply privately to ${msg.sender.name ?? ''}`}>
                   <IconButton
@@ -605,6 +693,28 @@ export default function ChatPanel({
         })}
         <div ref={bottomRef} />
       </Box>
+
+      <Popover
+        open={Boolean(reactAnchor)}
+        anchorEl={reactAnchor?.el}
+        onClose={() => setReactAnchor(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+        transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+        slotProps={{ paper: { sx: { borderRadius: 999, px: 0.5 } } }}
+      >
+        <Box sx={{ display: 'flex' }}>
+          {CHAT_REACTION_SET.map((emoji) => (
+            <IconButton
+              key={emoji}
+              aria-label={`React ${emoji}`}
+              onClick={() => { if (reactAnchor) onReact?.(reactAnchor.messageId, emoji); setReactAnchor(null); }}
+              sx={{ fontSize: 20, width: 38, height: 38 }}
+            >
+              {emoji}
+            </IconButton>
+          ))}
+        </Box>
+      </Popover>
 
       {/* Composer */}
       <Box component="form" onSubmit={handleSubmit} sx={{ px: 2, py: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
