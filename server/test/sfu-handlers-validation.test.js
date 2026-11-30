@@ -30,11 +30,12 @@ vi.mock('../src/config/logger.js', () => ({
 
 import { registerSfuHandlers } from '../src/socket/sfu-handlers.js';
 import {
-  getOrCreateRoom, getRoom, getPeer, listOtherProducers, addPeer, closeRoomIfEmpty,
+  getOrCreateRoom, getRoom, getPeer, listOtherProducers, addPeer, closeRoomIfEmpty, removePeer,
 } from '../src/sfu/sfu-rooms.js';
 import { Room } from '../src/models/Room.js';
 import { roomQuery } from './helpers/room-query.js';
 import { clearAccess, setLocked } from '../src/rooms/room-access.js';
+import { addUser, removeUser } from '../src/socket/room-manager.js';
 import { clearBreakouts, openBreakouts } from '../src/rooms/breakout-manager.js';
 import {
   MAX_TRANSPORTS_PER_PEER, MAX_PRODUCERS_PER_PEER, MAX_CONSUMERS_PER_PEER,
@@ -43,7 +44,7 @@ import {
 // A well-formed Google Meet-style code (xxx-xxxx-xxx), matching the REST layer.
 const ROOM = 'abc-defg-hij';
 
-function setup({ socketId = 'caller-sock' } = {}) {
+function setup({ socketId = 'caller-sock', hooks } = {}) {
   const handlers = {};
   const socketEmits = [];
   const socket = {
@@ -51,6 +52,7 @@ function setup({ socketId = 'caller-sock' } = {}) {
     user: { id: 'user-1', name: 'Caller' },
     on: vi.fn((event, cb) => { handlers[event] = cb; }),
     join: vi.fn(),
+    leave: vi.fn(),
     emit: vi.fn(),
     to: vi.fn((target) => ({ emit: (event, payload) => socketEmits.push({ target, event, payload }) })),
   };
@@ -59,7 +61,7 @@ function setup({ socketId = 'caller-sock' } = {}) {
     in: vi.fn(() => ({ emit: vi.fn() })),
     sockets: { sockets: { get: vi.fn() } },
   };
-  registerSfuHandlers(io, socket);
+  registerSfuHandlers(io, socket, hooks);
   return { handlers, socket, io, socketEmits };
 }
 
@@ -223,6 +225,39 @@ describe('SFU admission', () => {
     await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, cb);
     expect(cb).toHaveBeenCalledWith({ error: 'Meeting has ended' });
     expect(getOrCreateRoom).not.toHaveBeenCalled();
+  });
+});
+
+describe('one meeting per socket on the media path', () => {
+  const OTHER = 'oth-erme-eet';
+  afterEach(() => removeUser('caller-sock'));
+
+  it('entering another meeting releases the old media peer and fully leaves the old meeting', async () => {
+    const leaveMeeting = vi.fn(() => removeUser('caller-sock'));
+    const { handlers, socket, socketEmits } = setup({ hooks: { leaveMeeting } });
+    Room.findOne.mockImplementation(() => roomQuery({ active: true, admin: 'user-1' }));
+    getOrCreateRoom.mockResolvedValue(makeRoom());
+    addUser(OTHER, 'caller-sock', socket.user);
+    await handlers['sfu-get-rtp-capabilities']({ roomId: OTHER }, vi.fn());
+
+    const cb = vi.fn();
+    await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, cb);
+
+    expect(cb).toHaveBeenCalledWith({ rtpCapabilities: expect.anything() });
+    expect(leaveMeeting).toHaveBeenCalledTimes(1);
+    expect(removePeer).toHaveBeenCalledWith(OTHER, 'caller-sock');
+    expect(socketEmits).toContainEqual({ target: OTHER, event: 'sfu-peer-left', payload: { socketId: 'caller-sock' } });
+    expect(socket.leave).toHaveBeenCalledWith(OTHER);
+    expect(addPeer).toHaveBeenLastCalledWith(ROOM, 'caller-sock', socket.user);
+  });
+
+  it('entering the meeting the socket is already in leaves nothing', async () => {
+    const leaveMeeting = vi.fn();
+    const { handlers, socket } = setup({ hooks: { leaveMeeting } });
+    addUser(ROOM, 'caller-sock', socket.user);
+    await joinRoom(handlers, makeRoom());
+    expect(leaveMeeting).not.toHaveBeenCalled();
+    expect(removePeer).not.toHaveBeenCalled();
   });
 });
 

@@ -36,7 +36,26 @@ const ADMISSION_ERRORS: Record<AdmissionDenial, string> = {
   locked: 'This meeting is locked',
 };
 
-export function registerSfuHandlers(io: Server, socket: Socket) {
+/**
+ * Drop this socket's media peer (transports cascade to producers/consumers),
+ * tell the room, and free the router if it emptied. No-op without a peer.
+ */
+export function releaseSfuPeer(socket: Pick<Socket, 'id' | 'to'>) {
+  const roomId = socketRoom.get(socket.id);
+  if (!roomId) return;
+  removePeer(roomId, socket.id);
+  socketRoom.delete(socket.id);
+  socket.to(roomId).emit('sfu-peer-left', { socketId: socket.id });
+  closeRoomIfEmpty(roomId);
+  logger.info({ event: 'peer.left', roomId, socketId: socket.id }, 'peer left SFU room');
+}
+
+export interface SfuHooks {
+  /** Fully leave the socket's current meeting (presence, recorder, attendance, media). */
+  leaveMeeting?: () => void;
+}
+
+export function registerSfuHandlers(io: Server, socket: Socket, hooks: SfuHooks = {}) {
   // Register a rate-limited event handler: each invocation spends a token from
   // the named per-socket bucket before the handler runs. `signaling` covers the
   // high-frequency SFU handshake; `chat` covers reactions/raise-hand. Host
@@ -90,6 +109,15 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
       if (!after.ok || socket.disconnected) {
         closeRoomIfEmpty(roomId);
         throw new Error(after.ok ? 'Disconnected' : ADMISSION_ERRORS[after.reason]);
+      }
+      // One meeting per socket: entering another meeting's media fully leaves
+      // the current one first (presence and media), decided now, after the awaits.
+      const presence = getUserRoom(socket.id);
+      if (presence && presence !== roomId) hooks.leaveMeeting?.();
+      const media = socketRoom.get(socket.id);
+      if (media && media !== roomId) {
+        releaseSfuPeer(socket);
+        if (getUserRoom(socket.id) !== media) socket.leave(media);
       }
       addPeer(roomId, socket.id, socket.user);
       socketRoom.set(socket.id, roomId);
@@ -649,13 +677,5 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
 
   // 12) Teardown: closing the peer's transports cascades to its producers and
   //    consumers; tell others to drop this peer's tiles; free the room if empty.
-  socket.on('disconnect', () => {
-    const roomId = socketRoom.get(socket.id);
-    if (!roomId) return;
-    removePeer(roomId, socket.id);
-    socketRoom.delete(socket.id);
-    socket.to(roomId).emit('sfu-peer-left', { socketId: socket.id });
-    closeRoomIfEmpty(roomId);
-    logger.info({ event: 'peer.left', roomId, socketId: socket.id }, 'peer left SFU room');
-  });
+  socket.on('disconnect', () => releaseSfuPeer(socket));
 }

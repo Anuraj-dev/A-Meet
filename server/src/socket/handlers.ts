@@ -1,6 +1,6 @@
 import { addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom, getRoomStartedAt, getRoomSockets } from './room-manager.js';
 import { registerWebrtcHandlers } from './webrtc.js';
-import { registerSfuHandlers } from './sfu-handlers.js';
+import { registerSfuHandlers, releaseSfuPeer } from './sfu-handlers.js';
 import { emitSummarySnapshot, registerSummaryHandlers } from './summary-handlers.js';
 import { emitAccessSnapshot, handleAccessDisconnect, registerAccessHandlers } from './access-handlers.js';
 import { parseRoomCode, prepareAdmission } from '../rooms/meeting-admission.js';
@@ -65,7 +65,7 @@ export function registerHandlers(io: Server) {
     // Mesh relay (M2/M3) stays registered for reference but is dormant — the
     // client now drives the SFU path (M4) instead.
     registerWebrtcHandlers(io, socket);
-    registerSfuHandlers(io, socket);
+    registerSfuHandlers(io, socket, { leaveMeeting: () => leaveMeeting() });
     registerCollabHandlers(io, socket);
     registerSummaryHandlers(io, socket);
     registerAccessHandlers(io, socket);
@@ -97,6 +97,11 @@ export function registerHandlers(io: Server) {
     }));
 
     function joinRoom(roomId: string) {
+      // One meeting per socket: joining another (a breakout, the main room on
+      // return, a new code) fully leaves the current one first. Decided here,
+      // after admission's await, against where the socket is right now.
+      const current = getUserRoom(socket.id);
+      if (current && current !== roomId) leaveMeeting();
 
       // Cancel any pending leave for this user — a reconnect within the grace
       // window means they never really left, so neither leave nor join is sent.
@@ -143,10 +148,10 @@ export function registerHandlers(io: Server) {
       }
     }
 
-    socket.on('leave-room', () => {
-      // Intentional leave: the "Leave call" button emits this just before
-      // disconnecting, so we drop the socket and tell peers right away — no grace
-      // window. The `disconnect` that follows no-ops (already removed).
+    // Intentional leave, now: drop the socket and tell peers right away — no
+    // grace window. Also used when the socket moves to another meeting.
+    function leaveMeeting() {
+      releaseSfuPeer(socket);
       const result = removeUser(socket.id);
       if (!result) return;
       const { roomId, user } = result;
@@ -163,7 +168,11 @@ export function registerHandlers(io: Server) {
       }
       void stopContributor(socket.id);
       if (getRoomUsers(roomId).length === 0) { scheduleTranscriptExpiry(roomId); scheduleCollabExpiry(roomId); }
-    });
+    }
+
+    // The "Leave call" button emits this just before disconnecting; the
+    // `disconnect` that follows no-ops (already removed).
+    socket.on('leave-room', () => leaveMeeting());
 
     socket.on('chat-message', socketRateLimiter.guard(socket, 'chat', 'chat-message', (...args: unknown[]) => {
       const payload = args[0];

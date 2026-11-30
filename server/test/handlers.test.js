@@ -16,7 +16,7 @@ vi.mock('../src/socket/room-manager.js', () => ({
   getRoomSockets: vi.fn(() => []),
 }));
 vi.mock('../src/socket/webrtc.js', () => ({ registerWebrtcHandlers: vi.fn() }));
-vi.mock('../src/socket/sfu-handlers.js', () => ({ registerSfuHandlers: vi.fn() }));
+vi.mock('../src/socket/sfu-handlers.js', () => ({ registerSfuHandlers: vi.fn(), releaseSfuPeer: vi.fn() }));
 vi.mock('../src/models/Room.js', () => ({ Room: { findOne: vi.fn() } }));
 vi.mock('../src/rooms/room-admin.js', () => ({ isRoomAdmin: vi.fn() }));
 vi.mock('../src/socket/transcript-manager.js', () => ({
@@ -68,7 +68,7 @@ vi.mock('../src/config/logger.js', () => ({
 
 import { registerHandlers } from '../src/socket/handlers.js';
 import { registerWebrtcHandlers } from '../src/socket/webrtc.js';
-import { registerSfuHandlers } from '../src/socket/sfu-handlers.js';
+import { registerSfuHandlers, releaseSfuPeer } from '../src/socket/sfu-handlers.js';
 import { registerSummaryHandlers, emitSummarySnapshot } from '../src/socket/summary-handlers.js';
 import {
   registerAccessHandlers, emitAccessSnapshot, handleAccessDisconnect,
@@ -175,7 +175,7 @@ describe('registerHandlers — connection wiring', () => {
   it('calls registerWebrtcHandlers and registerSfuHandlers for each socket', () => {
     const { io } = setup();
     expect(registerWebrtcHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
-    expect(registerSfuHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
+    expect(registerSfuHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }), expect.anything());
   });
 
   it('registers the polls / Q&A handlers for each socket', () => {
@@ -336,6 +336,64 @@ describe('join-room', () => {
     await handlers['join-room'](ROOM);
 
     expect(socketEmits.some((e) => e.event === 'user-joined')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// one meeting per socket
+// ---------------------------------------------------------------------------
+describe('joining a second meeting from the same socket', () => {
+  const OLD = 'old-meet-ing';
+
+  it('fully leaves the old meeting before joining the new one', async () => {
+    const { io, handlers, socket, socketEmits } = setup();
+    getUserRoom.mockReturnValue(OLD);
+    removeUser.mockReturnValue({ roomId: OLD, user: USER });
+    getRoomUsers.mockReturnValue([]);
+    isUserInRoom.mockReturnValue(false);
+
+    await handlers['join-room'](ROOM);
+
+    expect(removeUser).toHaveBeenCalledWith('sock-1');
+    expect(removeUser.mock.invocationCallOrder[0]).toBeLessThan(addUser.mock.invocationCallOrder[0]);
+    expect(socket.leave).toHaveBeenCalledWith(OLD);
+    expect(handleCollabSocketLeft).toHaveBeenCalledWith(io, OLD, 'sock-1');
+    expect(releaseSfuPeer).toHaveBeenCalledWith(socket);
+    expect(recordLeave).toHaveBeenCalledWith(OLD, USER.id);
+    expect(socketEmits).toContainEqual({ target: OLD, event: 'user-left', payload: USER });
+    expect(scheduleTranscriptExpiry).toHaveBeenCalledWith(OLD);
+    expect(scheduleCollabExpiry).toHaveBeenCalledWith(OLD);
+    expect(addUser).toHaveBeenCalledWith(ROOM, 'sock-1', USER);
+  });
+
+  it('decides after admission, against the room the socket is in by then', async () => {
+    const { handlers } = setup();
+    // The socket joins OLD while the admission lookup for ROOM is pending.
+    prepareAdmission.mockImplementationOnce(async (roomId) => {
+      getUserRoom.mockReturnValue(OLD);
+      removeUser.mockReturnValue({ roomId: OLD, user: USER });
+      return { roomId, check: () => ({ ok: true }) };
+    });
+
+    await handlers['join-room'](ROOM);
+
+    expect(recordLeave).toHaveBeenCalledWith(OLD, USER.id);
+    expect(addUser).toHaveBeenCalledWith(ROOM, 'sock-1', USER);
+  });
+
+  it('re-joining the same meeting does not leave it', async () => {
+    const { handlers } = setup();
+    getUserRoom.mockReturnValue(ROOM);
+    await handlers['join-room'](ROOM);
+    expect(removeUser).not.toHaveBeenCalled();
+    expect(releaseSfuPeer).not.toHaveBeenCalled();
+  });
+
+  it('leave-room also releases the media peer', () => {
+    const { handlers, socket } = setup();
+    removeUser.mockReturnValue({ roomId: ROOM, user: USER });
+    handlers['leave-room']();
+    expect(releaseSfuPeer).toHaveBeenCalledWith(socket);
   });
 });
 
