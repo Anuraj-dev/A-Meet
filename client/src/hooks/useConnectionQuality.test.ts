@@ -35,10 +35,17 @@ describe('useConnectionQuality', () => {
     expect(onPoor).toHaveBeenCalledTimes(2); // recovered, then degraded again
   });
 
-  it('survives a stats failure', async () => {
-    const getStats = vi.fn(async () => { throw new Error('closed'); });
+  it('survives a stats failure and recovers on the next successful poll', async () => {
+    const getStats = vi.fn()
+      .mockRejectedValueOnce(new Error('closed'))
+      .mockResolvedValue(pairWithRtt(0.05));
     const { result } = renderHook(() => useConnectionQuality(getStats));
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(getStats).toHaveBeenCalledTimes(1);
     expect(result.current.quality).toBe('unknown');
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(getStats).toHaveBeenCalledTimes(2);
+    expect(result.current.quality).toBe('good');
   });
 });
