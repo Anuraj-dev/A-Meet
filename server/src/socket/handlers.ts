@@ -1,4 +1,4 @@
-import { addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom } from './room-manager.js';
+import { addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom, getRoomStartedAt } from './room-manager.js';
 import { registerWebrtcHandlers } from './webrtc.js';
 import { registerSfuHandlers } from './sfu-handlers.js';
 import {
@@ -87,6 +87,7 @@ export function registerHandlers(io: Server) {
         configured: transcriptionConfigured(),
       });
       emitCollabSnapshot(socket, roomId);
+      socket.emit('meeting-clock', { startedAt: getRoomStartedAt(roomId) ?? Date.now() });
       if (!alreadyPresent && !rejoinedInGrace) {
         // Tag the join with the socketId so peers can target this socket for host
         // moderation even with the SFU media path off (matches getRoomUsers).

@@ -12,6 +12,7 @@ vi.mock('../src/socket/room-manager.js', () => ({
   getRoomUsers: vi.fn(() => []),
   isUserInRoom: vi.fn(() => false),
   getUserRoom: vi.fn(() => null),
+  getRoomStartedAt: vi.fn(() => 1234),
 }));
 vi.mock('../src/socket/webrtc.js', () => ({ registerWebrtcHandlers: vi.fn() }));
 vi.mock('../src/socket/sfu-handlers.js', () => ({ registerSfuHandlers: vi.fn() }));
@@ -178,6 +179,7 @@ describe('join-room', () => {
     expect(socketEmits.some((e) => e.event === 'room-users')).toBe(true);
     expect(socketEmits.some((e) => e.event === 'transcript-snapshot')).toBe(true);
     expect(emitCollabSnapshot).toHaveBeenCalledWith(socket, ROOM);
+    expect(socketEmits).toContainEqual({ event: 'meeting-clock', payload: { startedAt: 1234 } });
     expect(cancelCollabExpiry).toHaveBeenCalledWith(ROOM);
   });
 

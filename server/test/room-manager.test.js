@@ -6,6 +6,7 @@ import {
   isUserInRoom,
   getUserRoom,
   getRoomSockets,
+  getRoomStartedAt,
 } from '../src/socket/room-manager.js';
 
 // room-manager holds module-level Maps, so each test uses unique room/socket IDs
@@ -38,6 +39,17 @@ describe('room-manager', () => {
       ['sock-x', 'u9'], ['sock-y', 'u9'],
     ]);
     expect(getRoomSockets('nope')).toEqual([]);
+  });
+
+  it('remembers when the room first filled and forgets it once empty', () => {
+    const before = Date.now();
+    addUser('room-clock', 'sock-c1', user('u10', 'Di'));
+    const started = getRoomStartedAt('room-clock');
+    expect(started).toBeGreaterThanOrEqual(before);
+    addUser('room-clock', 'sock-c2', user('u11', 'Ed'));
+    expect(getRoomStartedAt('room-clock')).toBe(started);
+    removeUser('sock-c1'); removeUser('sock-c2');
+    expect(getRoomStartedAt('room-clock')).toBeNull();
   });
 
   it('reports membership via isUserInRoom', () => {

@@ -100,6 +100,8 @@ export interface ServerToClientEvents extends WebRtcServerToClientEvents, Collab
   'sfu-reaction': (payload: { emoji: string; socketId: string }) => void;
   'sfu-spotlight': (payload: { socketId: string | null }) => void;
   'room-users': (users: RoomUser[]) => void;
+  /** Epoch ms the meeting (current occupancy of the room) started. */
+  'meeting-clock': (payload: { startedAt: number }) => void;
   'user-joined': (user: RoomUser) => void;
   'user-left': (user: RoomUser) => void;
   'chat-message': (message: ChatMessagePayload) => void;

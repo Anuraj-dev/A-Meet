@@ -28,6 +28,7 @@ import { useRoomLayout } from '../hooks/useRoomLayout';
 import { useScreenShare } from '../hooks/useScreenShare';
 import { useCallShortcuts } from '../hooks/useCallShortcuts';
 import { useCollab } from '../hooks/useCollab';
+import { formatDuration, useTalkTime } from '../hooks/useTalkTime';
 import ActivitiesPanel from '../components/ActivitiesPanel';
 import { useWhiteboard } from '../hooks/useWhiteboard';
 import WhiteboardBoard from '../components/WhiteboardBoard';
@@ -94,6 +95,20 @@ function LiveClock(props: TypographyProps) {
   );
 }
 
+// Elapsed time since the meeting started (server clock origin, local ticking).
+function MeetingTimer({ startedAt, ...props }: TypographyProps & { startedAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <Typography {...props} aria-label="Meeting duration" sx={{ fontVariantNumeric: 'tabular-nums', ...props.sx }}>
+      {formatDuration(now - startedAt)}
+    </Typography>
+  );
+}
+
 export default function RoomPage() {
   const { roomId = '' } = useParams();
   const navigate = useNavigate();
@@ -154,6 +169,13 @@ export default function RoomPage() {
   const userRef = useRef(user);
   useEffect(() => { userRef.current = user; }, [user]);
   const peerStatesRef = useRef<Record<string, PeerState>>({});
+
+  const [meetingStartedAt, setMeetingStartedAt] = useState<number | null>(null);
+  useEffect(() => {
+    const onClock = ({ startedAt }: { startedAt: number }) => setMeetingStartedAt(startedAt);
+    socket.on('meeting-clock', onClock);
+    return () => { socket.off('meeting-clock', onClock); };
+  }, []);
 
   // Polls + Q&A (server-authoritative; per-user tailored state).
   const collab = useCollab(socket);
@@ -254,6 +276,7 @@ export default function RoomPage() {
     handRaised, toggleHand,
     activeSpeaker, socketConnected, mediaRecovery, retryMedia, permissionDenied, rtcStats,
   } = useMediasoup(roomId, devices);
+  const talkTime = useTalkTime(activeSpeaker);
 
   const sendTranscriptAudio = useCallback((audio: ArrayBuffer) => {
     socket.emit('transcript-audio', audio);
@@ -1224,6 +1247,7 @@ export default function RoomPage() {
       id: selfId, name: user?.name ?? 'You', avatar: user?.avatar,
       audioOn: localAudioOn, videoOn: localVideoOn, handRaised,
       isSpeaking: activeSpeaker === selfId, isLocal: true, isHost, pinned: pinnedKey === selfId,
+      talkMs: talkTime[selfId],
     },
     ...remoteEntries.map(([sid, stream]) => {
       const ps = peerStates[sid];
@@ -1233,6 +1257,7 @@ export default function RoomPage() {
         videoOn: ps ? ps.video : stream.getVideoTracks().length > 0,
         handRaised: ps?.handRaised ?? false,
         isSpeaking: activeSpeaker === sid, isLocal: false, isHost: false, pinned: pinnedKey === sid,
+        talkMs: talkTime[sid],
       };
     }),
     // Presence-only peers: people in the room (from the socket presence roster)
@@ -1379,6 +1404,9 @@ export default function RoomPage() {
               }}
             >
               <LiveClock variant="body2" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }} />
+              {meetingStartedAt !== null && (
+                <MeetingTimer startedAt={meetingStartedAt} variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap', display: { xs: 'none', sm: 'block' } }} />
+              )}
               {meetingTitle && (
                 <>
                   <Box sx={{ width: '1px', height: 16, bgcolor: 'divider', flexShrink: 0 }} />

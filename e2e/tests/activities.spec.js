@@ -115,3 +115,14 @@ test('keyboard shortcuts: ? opens help, Ctrl+Alt+C toggles chat', async ({ brows
   await expect(pageA.getByTestId('chat-panel')).toBeVisible();
   await close();
 });
+
+test('the header shows a ticking meeting duration', async ({ browser }) => {
+  const { pageA, pageB, close } = await joinedPair(browser);
+  const timerA = pageA.getByLabel('Meeting duration');
+  await expect(timerA).toHaveText(/^\d+:\d{2}$/);
+  const first = await timerA.textContent();
+  await expect.poll(() => timerA.textContent(), { timeout: 5_000 }).not.toBe(first);
+  // Both peers share the server's clock origin.
+  await expect(pageB.getByLabel('Meeting duration')).toHaveText(/^\d+:\d{2}$/);
+  await close();
+});

@@ -1,3 +1,4 @@
+import { formatDuration } from '../hooks/useTalkTime';
 import { useMemo, useState } from 'react';
 import {
   Avatar, Box, Button, Divider, IconButton, InputAdornment,
@@ -23,6 +24,8 @@ import { usePanelDialog } from '../hooks/usePanelDialog';
 export interface PersonItem {
   id: string; name?: string; avatar?: string; audioOn?: boolean; videoOn?: boolean;
   handRaised?: boolean; isSpeaking?: boolean; isLocal?: boolean; isHost?: boolean; pinned?: boolean;
+  /** Accumulated speaking time this meeting. */
+  talkMs?: number;
 }
 interface PeoplePanelProps {
   people?: PersonItem[]; currentUserIsHost?: boolean; onClose: () => void;
@@ -223,8 +226,10 @@ export default function PeoplePanel({
                 <Typography variant="body2" noWrap sx={{ fontWeight: 500 }}>
                   {p.name}{p.isLocal ? ' (You)' : ''}
                 </Typography>
-                {p.isHost && (
-                  <Typography variant="caption" color="text.secondary">Admin</Typography>
+                {(p.isHost || (p.talkMs ?? 0) >= 1000) && (
+                  <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+                    {[p.isHost ? 'Admin' : null, (p.talkMs ?? 0) >= 1000 ? `Spoke ${formatDuration(p.talkMs!)}` : null].filter(Boolean).join(' · ')}
+                  </Typography>
                 )}
               </Box>
 

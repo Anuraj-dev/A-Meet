@@ -223,4 +223,16 @@ describe('PeoplePanel', () => {
       expect(props.onClose).not.toHaveBeenCalled();
     });
   });
+
+  describe('talk time', () => {
+    it('shows how long each participant has spoken', () => {
+      renderPanel({ people: [{ ...people()[1], talkMs: 125_000 }] });
+      expect(screen.getByText(/spoke 2:05/i)).toBeInTheDocument();
+    });
+
+    it('omits the line for someone who has not spoken', () => {
+      renderPanel();
+      expect(screen.queryByText(/spoke/i)).not.toBeInTheDocument();
+    });
+  });
 });

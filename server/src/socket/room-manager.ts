@@ -4,9 +4,14 @@ import type { AuthUser } from '../types.js';
 const rooms = new Map<string, Map<string, AuthUser>>();
 // socketId → roomId  (reverse index for fast disconnect lookup)
 const socketRoom = new Map<string, string>();
+// roomId → epoch ms when the room first gained a participant (meeting clock)
+const startedAt = new Map<string, number>();
 
 export function addUser(roomId: string, socketId: string, user: AuthUser) {
-  if (!rooms.has(roomId)) rooms.set(roomId, new Map());
+  if (!rooms.has(roomId)) {
+    rooms.set(roomId, new Map());
+    startedAt.set(roomId, Date.now());
+  }
   rooms.get(roomId)!.set(socketId, user);
   socketRoom.set(socketId, roomId);
 }
@@ -18,7 +23,7 @@ export function removeUser(socketId: string) {
   const user = room?.get(socketId);
   if (!user) return null;
   room?.delete(socketId);
-  if (room?.size === 0) rooms.delete(roomId);
+  if (room?.size === 0) { rooms.delete(roomId); startedAt.delete(roomId); }
   socketRoom.delete(socketId);
   return { roomId, user };
 }
@@ -51,4 +56,8 @@ export function getUserRoom(socketId: string) {
 /** Every socket in a room (including a user's extra tabs) with its user. */
 export function getRoomSockets(roomId: string): Array<[string, AuthUser]> {
   return [...(rooms.get(roomId)?.entries() ?? [])];
+}
+
+export function getRoomStartedAt(roomId: string): number | null {
+  return startedAt.get(roomId) ?? null;
 }
