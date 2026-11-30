@@ -113,6 +113,8 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  // Remembered devices persist in localStorage; isolate every test.
+  try { localStorage.clear(); } catch { /* jsdom */ }
   vi.clearAllMocks();
   Object.defineProperty(navigator, 'mediaDevices', {
     value: { getUserMedia, enumerateDevices },
@@ -301,6 +303,43 @@ describe('LobbyPage — who is here', () => {
     mockDeviceSet();
     renderLobby({ presentCount: 0, present: [] });
     expect(await screen.findByText('No one else is here yet')).toBeInTheDocument();
+  });
+});
+
+describe('LobbyPage — remembered devices', () => {
+  afterEach(() => { try { localStorage.removeItem('ameet:devices'); } catch { /* jsdom */ } });
+
+  it('picks the camera and microphone you chose last time', async () => {
+    localStorage.setItem('ameet:devices', JSON.stringify({ videoId: 'cam-2', audioId: 'mic-2' }));
+    mockDeviceSet();
+    renderLobby();
+    expect(await screen.findByText('Cam Two')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Join now/i }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith(
+      `/room/${ROOM_ID}`,
+      expect.objectContaining({ state: expect.objectContaining({ videoDeviceId: 'cam-2', audioDeviceId: 'mic-2' }) }),
+    ));
+  });
+
+  it('remembers a device you pick', async () => {
+    mockDeviceSet();
+    renderLobby();
+    await screen.findByText('Cam One');
+    fireEvent.mouseDown(screen.getByText('Cam One'));
+    fireEvent.click(await screen.findByRole('option', { name: /Cam Two/i }));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('ameet:devices') ?? '{}').videoId).toBe('cam-2'));
+  });
+
+  it('falls back to the default when the saved device is gone', async () => {
+    localStorage.setItem('ameet:devices', JSON.stringify({ videoId: 'unplugged-cam' }));
+    mockDeviceSet();
+    const real = getUserMedia.getMockImplementation()!;
+    getUserMedia.mockImplementation(async (c: MediaStreamConstraints) => {
+      if (exactDeviceId(c.video, '') === 'unplugged-cam') throw Object.assign(new Error('gone'), { name: 'OverconstrainedError' });
+      return real(c);
+    });
+    renderLobby();
+    expect(await screen.findByText('Cam One')).toBeInTheDocument();
   });
 });
 
