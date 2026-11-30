@@ -447,6 +447,28 @@ describe('useMediasoup', () => {
     expect(result.current.isScreenSharing).toBe(false);
   });
 
+  it('releases every captured track (video and tab audio) when publishing the share fails', async () => {
+    const screenVideo = fakeTrack('video', 'screen-1');
+    const screenAudio = fakeTrack('audio', 'tab-audio-1');
+    vi.mocked(navigator.mediaDevices.getDisplayMedia).mockResolvedValue(
+      new FakeMediaStream([screenVideo, screenAudio]) as unknown as MediaStream,
+    );
+    const { result } = mount();
+    await waitForSetup();
+    const sendTransport = H.sendTransports[0];
+    const produce = sendTransport.produce.getMockImplementation();
+    sendTransport.produce.mockImplementation(async (opts: any) => {
+      if (opts.appData?.source === 'screen') throw new Error('Presenting is turned off by the host');
+      return produce(opts);
+    });
+
+    await act(async () => { await result.current.shareScreen(); });
+
+    expect(result.current.isScreenSharing).toBe(false);
+    expect(screenVideo.stop).toHaveBeenCalled();
+    expect(screenAudio.stop).toHaveBeenCalled();
+  });
+
   it('keeps the screen share going when its audio producer fails', async () => {
     const screenAudio = fakeTrack('audio', 'tab-audio-1');
     vi.mocked(navigator.mediaDevices.getDisplayMedia).mockResolvedValue(

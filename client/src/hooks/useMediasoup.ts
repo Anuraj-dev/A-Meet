@@ -420,12 +420,15 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
     if (screenProducerRef.current) return;
     const sendTransport = sendTransportRef.current;
     if (!sendTransport) return;
+    let stream: MediaStream | null = null;
+    let published = false;
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia(DISPLAY_CAPTURE_OPTIONS);
+      stream = await navigator.mediaDevices.getDisplayMedia(DISPLAY_CAPTURE_OPTIONS);
       const track = stream.getVideoTracks()[0];
       if (!track) { stream.getTracks().forEach((t) => t.stop()); return; }
       const producer = await sendTransport.produce({ track, appData: { source: 'screen' } });
       screenProducerRef.current = producer;
+      published = true;
       // Shared audio is a second `source: 'screen'` producer, so receivers file
       // it with the share rather than the mic, and the server already keeps it
       // out of active-speaker and host-mute. The share is already live, so a
@@ -453,6 +456,9 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
       track.addEventListener('ended', stopScreenShare, { once: true });
       producer.on('transportclose', stopScreenShare);
     } catch (err: unknown) {
+      // Publishing failed (e.g. the host turned presenting off): release every
+      // captured track, the separately acquired tab audio included.
+      if (stream && !published) stream.getTracks().forEach((t) => t.stop());
       if (errorName(err) !== 'NotAllowedError' && import.meta.env.DEV) {
         console.warn('[sfu] screen share failed:', errorMessage(err));
       }
