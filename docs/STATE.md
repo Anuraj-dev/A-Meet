@@ -13,6 +13,12 @@
   background blur + virtual backgrounds (MediaPipe, self-hosted); private chat messages;
   breakout rooms; attendance CSV; connection-quality indicator. Real-SFU E2E now also covers
   connection quality, host lower-hands and a remote peer receiving a virtual background.
+  Later the same run: chat reactions + admin-pinned message, data saver (stop incoming video),
+  hide self view, auto-lower hand, host controls (chat/present/reactions), PWA install, lobby
+  "who's in the call", and a visual overhaul (framed stage, muted peer palette, grouped
+  control bar, unified warm panels/dialogs, landing feature strip). Two real bugs found by
+  E2E and fixed: camera-on-after-join black self tile (play() on srcObject swap) and early
+  camera click dropped before media setup.
   Also: npm audit fix (main's audit gate was red) and
   restored the TURN-over-TLS README section (coturn doc test was red on main).
   Next candidates: chat reactions/pins, PWA install, noise-cancellation toggle, dial-in is out
@@ -99,6 +105,12 @@
   with Docker, `docker cp` its `/usr/bin/mongod` out, and set `MONGOMS_SYSTEM_BINARY` to it.
   If the pinned Playwright can't find its browser, point `launchOptions.executablePath` at the
   preinstalled Chromium via a local (untracked) config override.
+- **Theme radius trap:** `shape.borderRadius` is 16, so `borderRadius: 2` in sx = 32px (pill).
+  Use explicit px strings for small cards.
+- **E2E video sampling must use the largest on-screen `<video>`** — the hidden PiP composite
+  video draws every tile and will fool colour/edge checks.
+- **Heavy MediaPipe E2E flakes with many workers on a 4-core box**; run with `--workers=1`
+  (CI already does).
 - **Collab state is in-memory** (polls, Q&A, whiteboard, recorders, AI notes, lock/knocks): a
   server restart clears it and re-opens locked rooms. Intentional for now.
 - **Poll/Q&A broadcasts are per-recipient** (`getRoomSockets` fan-out) — never `io.to(room)`

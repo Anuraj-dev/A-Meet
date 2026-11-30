@@ -41,6 +41,9 @@ The API server is Express and Socket.io. It starts mediasoup worker subprocesses
 - **Breakout rooms.** The admin splits the meeting into up to 20 rooms, shuffled evenly or placed by hand. Everyone moves automatically with their microphone and camera state, and can return to the main room at any time. The admin sees who is in each room, can join any of them, message every room at once, and close them all to bring everyone back.
 - **Private messages.** Pick a person in the chat's Send to menu, or Reply privately on their message. Only the two of you receive it.
 - **Attendance report.** The admin downloads a CSV of everyone who joined, when they first joined and last left, and how many minutes they spent in the meeting.
+- **Host controls and chat extras.** The admin can turn chat, presenting and reactions off for everyone else, and pin a chat message for the whole room. Anyone can react to chat messages with emoji.
+- **Comfort settings.** Turn off incoming video to save data (audio and presentations keep flowing), hide your own tile, and your raised hand lowers itself once you start talking. The lobby shows who is already in the call.
+- **Installable app.** A-Meet installs as a standalone app with a New meeting shortcut.
 - **Connection quality.** Signal bars in the header show round-trip time and packet loss from live WebRTC stats, and a notice appears when your connection stays poor.
 - **Meeting lock and ask to join.** The admin can lock a meeting. People already in the call stay; newcomers ask to join from the lobby, and the admin admits or denies them from a pop-up. The server enforces the lock for presence and for media.
 - **Meet-style keyboard shortcuts.** Ctrl+D toggles the microphone, Ctrl+E the camera, Ctrl+Alt+C chat, Ctrl+Alt+P people, Ctrl+Alt+H raise hand, and ? lists them all. Hold Space to talk while muted.
