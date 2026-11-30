@@ -446,3 +446,23 @@ describe('host lowers raised hands', () => {
     expect(ioEmits.some((e) => e.event === 'sfu-hand-lowered')).toBe(false);
   });
 });
+
+describe('locked meetings at the SFU entry point', () => {
+  it('refuses media to a user who was not admitted', async () => {
+    const { setLocked, clearAccess } = await import('../src/rooms/room-access.js');
+    setLocked(ROOM, true, []);
+    try {
+      const { handlers } = setup({ userId: 'outsider' });
+      const callback = vi.fn();
+      await handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, callback);
+      expect(callback).toHaveBeenCalledWith({ error: 'This meeting is locked' });
+
+      const admin = setup({ userId: HOST_ID, socketId: 'host-sock' });
+      const ok = vi.fn();
+      await admin.handlers['sfu-get-rtp-capabilities']({ roomId: ROOM }, ok);
+      expect(ok).toHaveBeenCalledWith({ rtpCapabilities: {} });
+    } finally {
+      clearAccess(ROOM);
+    }
+  });
+});

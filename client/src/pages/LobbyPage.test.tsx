@@ -23,6 +23,23 @@ vi.mock('../components/EtherealShadow', () => ({ default: () => null }));
 vi.mock('../components/VideoTile', () => ({ default: () => null }));
 vi.mock('../services/sounds', () => ({ playSound: vi.fn() }));
 
+// Knock-to-join socket: admits by default; tests can switch it to "waiting".
+const knock = vi.hoisted(() => {
+  const handlers: Record<string, Array<(p: unknown) => void>> = {};
+  const state = { ack: { ok: true, status: 'admitted' } as unknown };
+  const socket = {
+    connected: false,
+    connect: () => { socket.connected = true; },
+    disconnect: () => { socket.connected = false; },
+    on: (e: string, fn: (p: unknown) => void) => { (handlers[e] ||= []).push(fn); },
+    off: (e: string, fn: (p: unknown) => void) => { handlers[e] = (handlers[e] || []).filter((h) => h !== fn); },
+    emit: () => {},
+    timeout: () => ({ emit: (_e: string, _p: unknown, cb: (err: unknown, r: unknown) => void) => cb(null, state.ack) }),
+  };
+  return { socket, state, fire: (e: string, p: unknown) => (handlers[e] || []).forEach((fn) => fn(p)) };
+});
+vi.mock('../services/socket', () => ({ default: knock.socket }));
+
 import LobbyPage from './LobbyPage';
 
 const ROOM_ID = 'abc-defg-hij';
@@ -236,3 +253,36 @@ describe('LobbyPage', () => {
     });
   });
 });
+
+describe('LobbyPage — locked meetings', () => {
+  afterEach(() => { knock.state.ack = { ok: true, status: 'admitted' }; });
+
+  it('asks to join, waits, and enters once admitted', async () => {
+    mockDeviceSet();
+    knock.state.ack = { ok: true, status: 'waiting' };
+    renderLobby();
+    await screen.findByText('Cam One');
+
+    fireEvent.click(screen.getByRole('button', { name: /Join now/i }));
+    expect(await screen.findByText(/asking to be let in/i)).toBeInTheDocument();
+    expect(navigateMock).not.toHaveBeenCalled();
+
+    knock.fire('knock-result', { admitted: true });
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith(`/room/${ROOM_ID}`, expect.anything()));
+  });
+
+  it('tells the user when they were not let in', async () => {
+    mockDeviceSet();
+    knock.state.ack = { ok: true, status: 'waiting' };
+    renderLobby();
+    await screen.findByText('Cam One');
+
+    fireEvent.click(screen.getByRole('button', { name: /Join now/i }));
+    await screen.findByText(/asking to be let in/i);
+    knock.fire('knock-result', { admitted: false });
+
+    expect(await screen.findByText(/denied your request/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ask again/i })).toBeInTheDocument();
+  });
+});
+

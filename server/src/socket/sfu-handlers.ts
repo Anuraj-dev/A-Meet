@@ -15,6 +15,7 @@ import {
   listOtherProducers, removePeer, closeRoomIfEmpty,
 } from '../sfu/sfu-rooms.js';
 import { Room } from '../models/Room.js';
+import { canEnter } from '../rooms/room-access.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
 import { getUserRoom } from './room-manager.js';
 import { logger } from '../config/logger.js';
@@ -56,6 +57,9 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
       const roomDoc = await Room.findOne({ roomId });
       if (!roomDoc) throw new Error('Room not found');
       if (roomDoc.active === false) throw new Error('Meeting has ended');
+      if (!canEnter(roomId, socket.user.id, isRoomAdmin(roomDoc, socket.user?.id))) {
+        throw new Error('This meeting is locked');
+      }
 
       const room = await getOrCreateRoom(roomId);
       addPeer(roomId, socket.id, socket.user);

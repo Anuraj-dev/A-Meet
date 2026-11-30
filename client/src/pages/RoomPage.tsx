@@ -9,6 +9,8 @@ import type { TypographyProps } from '@mui/material';
 import {
   ContentCopy as ContentCopyIcon,
   Keyboard as KeyboardIcon,
+  Lock as LockIcon,
+  LockOpen as LockOpenIcon,
   Draw as WhiteboardIcon,
   FiberManualRecord as RecordIcon,
   StopCircle as StopRecordIcon,
@@ -33,6 +35,7 @@ import { useCollab } from '../hooks/useCollab';
 import { formatDuration, useTalkTime } from '../hooks/useTalkTime';
 import { useRecorder } from '../hooks/useRecorder';
 import { useHandQueue } from '../hooks/useHandQueue';
+import KnockRequests from '../components/KnockRequests';
 import ActivitiesPanel from '../components/ActivitiesPanel';
 import { useWhiteboard } from '../hooks/useWhiteboard';
 import WhiteboardBoard from '../components/WhiteboardBoard';
@@ -53,6 +56,7 @@ import type { NotificationNote } from '../components/CallNotifications';
 import type {
   RoomMetadataDto,
   RoomUser,
+  KnockDto,
   MeetingSummaryDto,
   TranscriptContributorState,
   TranscriptEntry,
@@ -192,6 +196,40 @@ export default function RoomPage() {
       if (err || !response) { setSummaryError("Couldn't reach the server — try again"); return; }
       if ('error' in response && response.error) { setSummaryError(response.error); return; }
       if ('summary' in response) setMeetingSummary(response.summary);
+    });
+  };
+  // Meeting lock + people asking to join (admin sees the requests).
+  const [roomLocked, setRoomLocked] = useState(false);
+  const [knocks, setKnocks] = useState<KnockDto[]>([]);
+  const knockIdsRef = useRef(new Set<string>());
+  useEffect(() => {
+    const onLock = ({ locked }: { locked: boolean }) => setRoomLocked(locked);
+    const onKnocks = (list: KnockDto[]) => {
+      if (list.some((k) => !knockIdsRef.current.has(k.socketId))) playSound('join');
+      knockIdsRef.current = new Set(list.map((k) => k.socketId));
+      setKnocks(list);
+    };
+    const onDenied = () => navigate(`/lobby/${roomId}`, { replace: true });
+    socket.on('room-lock-state', onLock);
+    socket.on('knock-pending', onKnocks);
+    socket.on('join-denied', onDenied);
+    return () => {
+      socket.off('room-lock-state', onLock);
+      socket.off('knock-pending', onKnocks);
+      socket.off('join-denied', onDenied);
+    };
+  }, [navigate, roomId]);
+  const respondToKnock = (socketId: string, admit: boolean) => {
+    setKnocks((prev) => prev.filter((k) => k.socketId !== socketId));
+    socket.emit('knock-respond', { socketId, admit }, (response) => {
+      if (response && 'error' in response && response.error) pushNote({ kind: 'event', variant: 'info', text: response.error });
+    });
+  };
+  const toggleRoomLock = () => {
+    const next = !roomLocked;
+    socket.emit('room-lock', { locked: next }, (response) => {
+      if (response && 'error' in response && response.error) { pushNote({ kind: 'event', variant: 'info', text: response.error }); return; }
+      pushNote({ kind: 'event', variant: 'info', text: next ? 'Meeting locked — new people must ask to join' : 'Meeting unlocked' });
     });
   };
   const [meetingStartedAt, setMeetingStartedAt] = useState<number | null>(null);
@@ -719,6 +757,13 @@ export default function RoomPage() {
   };
 
   const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
+    ...(isHost ? [{
+      key: 'lock',
+      label: roomLocked ? 'Unlock meeting' : 'Lock meeting',
+      secondary: roomLocked ? 'Anyone with the link can join' : 'New people must ask to join',
+      icon: roomLocked ? <LockOpenIcon fontSize="small" /> : <LockIcon fontSize="small" />,
+      onClick: toggleRoomLock,
+    }] : []),
     ...(recorder.supported && !isMobile ? [{
       key: 'record',
       label: recorder.recording ? 'Stop recording' : 'Record meeting',
@@ -1507,6 +1552,18 @@ export default function RoomPage() {
                   }}
                 />
               )}
+              {roomLocked && (
+                <Tooltip title={isHost ? 'Meeting locked — click to unlock' : 'Meeting locked by the host'}>
+                  <IconButton
+                    size="small"
+                    aria-label={isHost ? 'Meeting locked — unlock' : 'Meeting locked'}
+                    onClick={isHost ? toggleRoomLock : undefined}
+                    sx={{ color: 'warning.main' }}
+                  >
+                    <LockIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
               {recorders.length > 0 && (
                 <Tooltip title={`Recording: ${recorders.map((r) => r.name).join(', ')}${recorder.recording ? ' — click to stop yours' : ''}`}>
                   <Chip
@@ -1613,6 +1670,8 @@ export default function RoomPage() {
               onToggleActivities={handleToggleActivities}
             />
           </Box>
+
+          {isHost && <KnockRequests knocks={knocks} onRespond={respondToKnock} />}
 
           {/* Join/leave flashes + chat-message previews (bottom-left) */}
           <CallNotifications

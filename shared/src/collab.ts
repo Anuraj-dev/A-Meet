@@ -58,7 +58,7 @@ export interface QuestionDto {
 
 export type QuestionAck = SocketAck<{ ok: true; question: QuestionDto }>;
 
-export interface CollabServerToClientEvents extends WbServerToClientEvents, RecordingServerToClientEvents, SummaryServerToClientEvents {
+export interface CollabServerToClientEvents extends WbServerToClientEvents, RecordingServerToClientEvents, SummaryServerToClientEvents, AccessServerToClientEvents {
   'poll-snapshot': (polls: PollDto[]) => void;
   'poll-update': (poll: PollDto) => void;
   'qa-snapshot': (questions: QuestionDto[]) => void;
@@ -66,7 +66,7 @@ export interface CollabServerToClientEvents extends WbServerToClientEvents, Reco
   'qa-removed': (payload: { id: string }) => void;
 }
 
-export interface CollabClientToServerEvents extends WbClientToServerEvents, RecordingClientToServerEvents, SummaryClientToServerEvents {
+export interface CollabClientToServerEvents extends WbClientToServerEvents, RecordingClientToServerEvents, SummaryClientToServerEvents, AccessClientToServerEvents {
   'poll-create': (payload: PollCreatePayload, callback: (response: PollAck) => void) => void;
   'poll-vote': (payload: { pollId: string; optionId: string }, callback: (response: PollAck) => void) => void;
   'poll-close': (payload: { pollId: string }, callback: (response: PollAck) => void) => void;
@@ -154,4 +154,24 @@ export interface SummaryServerToClientEvents {
 }
 export interface SummaryClientToServerEvents {
   'transcript-summarize': (payload: Record<string, never>, callback: (response: SocketAck<{ ok: true; summary: MeetingSummaryDto }>) => void) => void;
+}
+
+// ---- Meeting lock / knock-to-join ----------------------------------------
+export interface KnockDto { socketId: string; user: { id: string; name: string; avatar?: string }; since: number }
+export type KnockAck = SocketAck<{ ok: true; status: 'admitted' | 'waiting' }>;
+
+export interface AccessServerToClientEvents {
+  'room-lock-state': (payload: { locked: boolean }) => void;
+  /** Admins only: everyone currently waiting to be let in. */
+  'knock-pending': (knocks: KnockDto[]) => void;
+  /** To a knocker: the admin's answer. */
+  'knock-result': (payload: { admitted: boolean }) => void;
+  /** join-room refused because the meeting is locked and you weren't admitted. */
+  'join-denied': (payload: { reason: 'locked' }) => void;
+}
+export interface AccessClientToServerEvents {
+  'room-lock': (payload: { locked: boolean }, callback: (response: SocketAck<{ ok: true }>) => void) => void;
+  'knock': (payload: { roomId: string }, callback: (response: KnockAck) => void) => void;
+  'knock-cancel': () => void;
+  'knock-respond': (payload: { socketId: string; admit: boolean }, callback: (response: SocketAck<{ ok: true }>) => void) => void;
 }

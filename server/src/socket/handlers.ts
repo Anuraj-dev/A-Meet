@@ -3,6 +3,10 @@ import { registerWebrtcHandlers } from './webrtc.js';
 import { registerSfuHandlers } from './sfu-handlers.js';
 import { emitSummarySnapshot, registerSummaryHandlers } from './summary-handlers.js';
 import {
+  emitAccessSnapshot, handleAccessDisconnect, mayJoinRoom, registerAccessHandlers,
+} from './access-handlers.js';
+import { canEnter, isLocked } from '../rooms/room-access.js';
+import {
   cancelCollabExpiry, emitCollabSnapshot, handleCollabSocketLeft, registerCollabHandlers, scheduleCollabExpiry,
 } from './collab-handlers.js';
 import { Room } from '../models/Room.js';
@@ -62,9 +66,23 @@ export function registerHandlers(io: Server) {
     registerSfuHandlers(io, socket);
     registerCollabHandlers(io, socket);
     registerSummaryHandlers(io, socket);
+    registerAccessHandlers(io, socket);
 
     socket.on('join-room', socketRateLimiter.guard(socket, 'signaling', 'join-room', (roomId) => {
       if (!roomId || typeof roomId !== 'string') return;
+      // Locked meeting: only the admin and admitted users get in. The common
+      // (unlocked) path stays synchronous.
+      if (isLocked(roomId) && !canEnter(roomId, socket.user.id, false) && !isUserInRoom(roomId, socket.user.id)) {
+        void mayJoinRoom(roomId, socket.user).then((ok) => {
+          if (ok) joinRoom(roomId);
+          else socket.emit('join-denied', { reason: 'locked' });
+        });
+        return;
+      }
+      joinRoom(roomId);
+    }));
+
+    function joinRoom(roomId: string) {
 
       // Cancel any pending leave for this user — a reconnect within the grace
       // window means they never really left, so neither leave nor join is sent.
@@ -90,6 +108,7 @@ export function registerHandlers(io: Server) {
       });
       emitCollabSnapshot(socket, roomId);
       emitSummarySnapshot(socket, roomId);
+      void emitAccessSnapshot(socket, roomId);
       socket.emit('meeting-clock', { startedAt: getRoomStartedAt(roomId) ?? Date.now() });
       if (!alreadyPresent && !rejoinedInGrace) {
         // Tag the join with the socketId so peers can target this socket for host
@@ -103,7 +122,7 @@ export function registerHandlers(io: Server) {
         // same-room guard would reject it).
         socket.to(roomId).emit('room-users', getRoomUsers(roomId));
       }
-    }));
+    }
 
     socket.on('leave-room', () => {
       // Intentional leave: the "Leave call" button emits this just before
@@ -230,6 +249,7 @@ export function registerHandlers(io: Server) {
 
     socket.on('disconnect', () => {
       void stopContributor(socket.id);
+      handleAccessDisconnect(io, socket.id);
       logger.debug({ event: 'socket.disconnected', socketId: socket.id, userId: socket.user?.id }, 'socket disconnected');
       const result = removeUser(socket.id);
       if (!result) return;

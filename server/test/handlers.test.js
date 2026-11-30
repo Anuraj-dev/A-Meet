@@ -43,6 +43,17 @@ vi.mock('../src/socket/summary-handlers.js', () => ({
   registerSummaryHandlers: vi.fn(),
   emitSummarySnapshot: vi.fn(),
 }));
+vi.mock('../src/socket/access-handlers.js', () => ({
+  registerAccessHandlers: vi.fn(),
+  emitAccessSnapshot: vi.fn(async () => {}),
+  mayJoinRoom: vi.fn(async () => true),
+  handleAccessDisconnect: vi.fn(),
+}));
+vi.mock('../src/rooms/room-access.js', () => ({
+  isLocked: vi.fn(() => false),
+  canEnter: vi.fn(() => true),
+  clearAccess: vi.fn(),
+}));
 vi.mock('../src/config/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
 }));
@@ -51,6 +62,10 @@ import { registerHandlers } from '../src/socket/handlers.js';
 import { registerWebrtcHandlers } from '../src/socket/webrtc.js';
 import { registerSfuHandlers } from '../src/socket/sfu-handlers.js';
 import { registerSummaryHandlers, emitSummarySnapshot } from '../src/socket/summary-handlers.js';
+import {
+  registerAccessHandlers, emitAccessSnapshot, mayJoinRoom, handleAccessDisconnect,
+} from '../src/socket/access-handlers.js';
+import { isLocked, canEnter } from '../src/rooms/room-access.js';
 import {
   registerCollabHandlers, emitCollabSnapshot, scheduleCollabExpiry, cancelCollabExpiry, handleCollabSocketLeft,
 } from '../src/socket/collab-handlers.js';
@@ -154,6 +169,7 @@ describe('registerHandlers — connection wiring', () => {
     const { io } = setup();
     expect(registerCollabHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
     expect(registerSummaryHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
+    expect(registerAccessHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
   });
 });
 
@@ -189,6 +205,30 @@ describe('join-room', () => {
     expect(emitSummarySnapshot).toHaveBeenCalledWith(socket, ROOM);
     expect(socketEmits).toContainEqual({ event: 'meeting-clock', payload: { startedAt: 1234 } });
     expect(cancelCollabExpiry).toHaveBeenCalledWith(ROOM);
+  });
+
+  it('a locked meeting turns away users who were not admitted', async () => {
+    const { handlers, socket, socketEmits } = setup();
+    isLocked.mockReturnValueOnce(true);
+    canEnter.mockReturnValueOnce(false);
+    mayJoinRoom.mockResolvedValueOnce(false);
+
+    handlers['join-room'](ROOM);
+    await vi.waitFor(() => expect(socketEmits).toContainEqual({ event: 'join-denied', payload: { reason: 'locked' } }));
+
+    expect(addUser).not.toHaveBeenCalled();
+    expect(socket.join).not.toHaveBeenCalled();
+  });
+
+  it('a locked meeting still lets the admin (or an admitted user) in', async () => {
+    const { handlers, socket } = setup();
+    isLocked.mockReturnValueOnce(true);
+    canEnter.mockReturnValueOnce(false);
+    mayJoinRoom.mockResolvedValueOnce(true);
+
+    handlers['join-room'](ROOM);
+    await vi.waitFor(() => expect(addUser).toHaveBeenCalledWith(ROOM, socket.id, USER));
+    expect(emitAccessSnapshot).toHaveBeenCalledWith(socket, ROOM);
   });
 
   it('schedules polls / Q&A expiry when the last user leaves', () => {
@@ -274,6 +314,12 @@ describe('leave-room', () => {
 // disconnect grace window
 // ---------------------------------------------------------------------------
 describe('disconnect grace window', () => {
+  it('drops any pending knock for the socket', () => {
+    const { handlers } = setup();
+    handlers['disconnect']();
+    expect(handleAccessDisconnect).toHaveBeenCalledWith(expect.anything(), 'sock-1');
+  });
+
   it('defers user-left by LEAVE_GRACE_MS on unexpected disconnect', () => {
     const { handlers, ioEmits } = setup();
     removeUser.mockReturnValue({ roomId: ROOM, user: USER });

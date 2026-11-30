@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, type MouseEvent, type ElementType } from
 import { useNavigate, useParams } from 'react-router';
 import { motion } from 'framer-motion';
 import {
-  Avatar, Box, Button, FormControl,
+  Alert, Avatar, Box, Button, CircularProgress, FormControl,
   IconButton, InputLabel, MenuItem, Select,
   Stack, Tooltip, Typography,
 } from '@mui/material';
@@ -17,6 +17,8 @@ import {
   CheckRounded as CheckIcon,
 } from '@mui/icons-material';
 import { useAuth } from '../context/AuthContext';
+import socket from '../services/socket';
+import { useKnock } from '../hooks/useKnock';
 import { useLobbyMedia } from '../hooks/useLobbyMedia';
 import { RoomMetaContext } from '../components/RoomGuard';
 import VideoTile from '../components/VideoTile';
@@ -117,7 +119,7 @@ export default function LobbyPage() {
 
   useEffect(() => () => stop(), [stop]);
 
-  function handleJoin() {
+  function enterRoom() {
     stop();
     navigate(`/room/${roomId}`, {
       state: {
@@ -131,6 +133,10 @@ export default function LobbyPage() {
       },
     });
   }
+
+  // Locked meetings: "Join now" becomes an ask-to-join request.
+  const knock = useKnock(socket, roomId ?? '', enterRoom);
+  const handleJoin = () => { void knock.askToJoin(); };
 
   const onToggleVideo = () => { playSound(videoOn ? 'toggleOff' : 'toggleOn'); toggleVideo(); };
   const onToggleAudio = () => { playSound(audioOn ? 'toggleOff' : 'toggleOn'); toggleAudio(); };
@@ -462,15 +468,39 @@ export default function LobbyPage() {
 
           {/* Actions */}
           <Box component={motion.div} variants={item}>
-            <Button
-              variant="contained"
-              endIcon={<ArrowForwardIcon />}
-              onClick={handleJoin}
-              fullWidth
-              sx={{ ...primaryBtn, mb: 1.5 }}
-            >
-              Join now
-            </Button>
+            {knock.status === 'denied' && (
+              <Alert severity="warning" sx={{ mb: 1.5, borderRadius: 3 }}>
+                Someone in the meeting denied your request to join.
+              </Alert>
+            )}
+            {knock.error && (
+              <Alert severity="error" sx={{ mb: 1.5, borderRadius: 3 }}>{knock.error}</Alert>
+            )}
+            {knock.status === 'waiting' ? (
+              <Box role="status" sx={{ mb: 1.5, textAlign: 'center' }}>
+                <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', justifyContent: 'center', mb: 1 }}>
+                  <CircularProgress size={18} />
+                  <Typography sx={{ fontFamily: DK.font, fontWeight: 600 }}>Asking to be let in…</Typography>
+                </Stack>
+                <Typography variant="body2" sx={{ color: DK.dim, mb: 1.5 }}>
+                  This meeting is locked. You'll join as soon as the host admits you.
+                </Typography>
+                <Button fullWidth onClick={knock.cancel} sx={{ ...primaryBtn, bgcolor: DK.surface2 }}>
+                  Cancel request
+                </Button>
+              </Box>
+            ) : (
+              <Button
+                variant="contained"
+                endIcon={knock.status === 'checking' ? <CircularProgress size={16} color="inherit" /> : <ArrowForwardIcon />}
+                onClick={handleJoin}
+                disabled={knock.status === 'checking'}
+                fullWidth
+                sx={{ ...primaryBtn, mb: 1.5 }}
+              >
+                {knock.status === 'denied' ? 'Ask again' : 'Join now'}
+              </Button>
+            )}
 
             <Button
               fullWidth
