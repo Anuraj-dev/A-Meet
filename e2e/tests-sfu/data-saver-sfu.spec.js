@@ -56,7 +56,9 @@ test('data saver stops incoming camera video and shows avatars instead', async (
   await expect.poll(() => inboundVideoBytes(pageA), { timeout: 20_000 }).toBeGreaterThan(10_000);
 
   await pageA.getByRole('button', { name: 'More options' }).click();
-  await pageA.getByRole('menuitem', { name: /Turn off incoming video/ }).click();
+  await pageA.getByRole('menuitem', { name: 'Settings' }).click();
+  await pageA.getByRole('switch', { name: 'Show incoming video' }).click();
+  await pageA.getByRole('button', { name: 'Done' }).click();
 
   // The guest's tile falls back to their avatar initial, and bytes stop growing.
   await pageA.waitForTimeout(1500);
@@ -66,7 +68,9 @@ test('data saver stops incoming camera video and shows avatars instead', async (
   expect(after - before).toBeLessThan(20_000);
 
   await pageA.getByRole('button', { name: 'More options' }).click();
-  await pageA.getByRole('menuitem', { name: /Turn on incoming video/ }).click();
+  await pageA.getByRole('menuitem', { name: 'Settings' }).click();
+  await pageA.getByRole('switch', { name: 'Show incoming video' }).click();
+  await pageA.getByRole('button', { name: 'Done' }).click();
   const resumed = await inboundVideoBytes(pageA);
   await expect.poll(async () => (await inboundVideoBytes(pageA)) - resumed, { timeout: 15_000 }).toBeGreaterThan(50_000);
   void pageB;
@@ -88,7 +92,9 @@ test('hide self view removes only your own tile from your screen', async ({ brow
   const { pageA, pageB, close } = await pair(browser);
   await expect(pageA.getByText(`${host.name} (You)`)).toBeVisible();
   await pageA.getByRole('button', { name: 'More options' }).click();
-  await pageA.getByRole('menuitem', { name: 'Hide self view' }).click();
+  await pageA.getByRole('menuitem', { name: 'Settings' }).click();
+  await pageA.getByRole('switch', { name: 'Show my own tile' }).click();
+  await pageA.getByRole('button', { name: 'Done' }).click();
   await expect(pageA.getByText(`${host.name} (You)`)).toBeHidden();
   await expect(pageA.getByText(guest.name, { exact: true })).toBeVisible();
   // The other person still sees you.

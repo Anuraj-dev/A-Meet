@@ -17,8 +17,8 @@ test('the host turns chat and reactions off for everyone else, then back on', as
   await expect(pageA.getByTestId('participant-roster').getByRole('img', { name: guest.name })).toBeVisible({ timeout: 15_000 });
 
   await pageA.getByRole('button', { name: 'More options' }).click();
-  await pageA.getByRole('menuitem', { name: /Host controls/ }).click();
-  const dialog = pageA.getByRole('dialog', { name: 'Host controls' });
+  await pageA.getByRole('menuitem', { name: 'Host tools' }).click();
+  const dialog = pageA.getByRole('dialog', { name: 'Host tools' });
   await dialog.getByRole('switch', { name: 'Send chat messages' }).click();
   await dialog.getByRole('switch', { name: 'Send reactions' }).click();
 
@@ -35,7 +35,7 @@ test('the host turns chat and reactions off for everyone else, then back on', as
   await expect(pageB.getByTestId('chat-panel').getByText('Only I can talk now')).toBeVisible({ timeout: 15_000 });
 
   await pageA.getByRole('button', { name: 'More options' }).click();
-  await pageA.getByRole('menuitem', { name: /Host controls/ }).click();
+  await pageA.getByRole('menuitem', { name: 'Host tools' }).click();
   await dialog.getByRole('switch', { name: 'Send chat messages' }).click();
   await expect(pageB.getByPlaceholder('Send a message to everyone')).toBeVisible({ timeout: 15_000 });
   await close();

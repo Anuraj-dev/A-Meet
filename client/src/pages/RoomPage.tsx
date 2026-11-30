@@ -10,6 +10,7 @@ import {
   ContentCopy as ContentCopyIcon,
   Keyboard as KeyboardIcon,
   Search as SearchIcon,
+  SettingsOutlined as SettingsIcon,
   MicNone as MicNoneIcon,
   VideocamOutlined as VideocamOutlinedIcon,
   PresentToAll as PresentToAllIcon,
@@ -27,7 +28,6 @@ import {
   FactCheck as AttendanceIcon,
   BlurOn as BlurIcon,
   Lock as LockIcon,
-  LockOpen as LockOpenIcon,
   Draw as WhiteboardIcon,
   FiberManualRecord as RecordIcon,
   StopCircle as StopRecordIcon,
@@ -60,7 +60,8 @@ import {
   BACKGROUND_PREF_KEY, LEGACY_BLUR_KEY, parseBackgroundChoice, type BackgroundChoice,
 } from '../utils/background-choice';
 import KnockRequests from '../components/KnockRequests';
-import HostControlsDialog from '../components/HostControlsDialog';
+import HostToolsDialog from '../components/HostToolsDialog';
+import SettingsDialog from '../components/SettingsDialog';
 import BreakoutDialog from '../components/BreakoutDialog';
 import CommandPalette, { type PaletteCommand } from '../components/CommandPalette';
 import { useBreakouts } from '../hooks/useBreakouts';
@@ -224,6 +225,7 @@ export default function RoomPage() {
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [joinedAt] = useState(() => Date.now());
   const joinedAtRef = useRef(joinedAt);
   // Bottom-left transient flashes: join/leave, chat previews, copy confirmation.
@@ -958,79 +960,48 @@ export default function RoomPage() {
     });
   };
 
+  // The More menu stays short: a few everyday actions, then one door each for
+  // host tools and personal settings. Everything is also searchable (Ctrl+K).
   const moreItems: ComponentProps<typeof ControlBar>['moreItems'] = [
-    ...(isHost ? [{
-      key: 'host-controls',
-      group: 'Host tools',
-      label: 'Host controls',
-      secondary: 'Chat, presenting, reactions',
-      icon: <HostControlsIcon fontSize="small" />,
-      onClick: () => setHostControlsOpen(true),
-    }] : []),
-    {
-      key: 'data-saver',
-      group: 'Your video',
-      label: receiveVideo ? 'Turn off incoming video' : 'Turn on incoming video',
-      secondary: receiveVideo ? 'Saves data on slow connections' : 'Audio and presentations only',
-      icon: <NoIncomingVideoIcon fontSize="small" color={receiveVideo ? undefined : 'primary'} />,
-      onClick: () => { void setReceiveVideo(!receiveVideo); },
-    },
-    {
-      key: 'hide-self',
-      group: 'Your video',
-      label: hideSelf ? 'Show self view' : 'Hide self view',
-      icon: <HideSelfIcon fontSize="small" color={hideSelf ? 'primary' : undefined} />,
-      onClick: toggleHideSelf,
-    },
-    ...(isHost ? [{
-      key: 'attendance',
-      group: 'Host tools',
-      label: 'Download attendance',
-      secondary: 'CSV: who joined and for how long',
-      icon: <AttendanceIcon fontSize="small" />,
-      onClick: handleDownloadAttendance,
-    }] : []),
-    ...(isHost ? [{
-      key: 'breakouts',
-      group: 'Host tools',
-      label: 'Breakout rooms',
-      secondary: breakouts.state?.active ? `${breakouts.state.rooms.length} open` : undefined,
-      icon: <BreakoutIcon fontSize="small" color={breakouts.state?.active ? 'primary' : undefined} />,
-      onClick: () => setBreakoutOpen(true),
-    }] : []),
     {
       key: 'background',
-      group: 'Your video',
       label: 'Backgrounds and effects',
-      secondary: backgroundLoading ? 'Loading…' : background.kind === 'none' ? undefined : background.kind === 'blur' ? 'Blur on' : 'Background on',
+      secondary: backgroundLoading ? 'Loading…' : undefined,
       icon: <BlurIcon fontSize="small" color={background.kind === 'none' ? undefined : 'primary'} />,
       onClick: () => setBackgroundOpen(true),
     },
-    ...(isHost ? [{
-      key: 'lock',
-      group: 'Host tools',
-      label: roomLocked ? 'Unlock meeting' : 'Lock meeting',
-      secondary: roomLocked ? 'Anyone with the link can join' : 'New people must ask to join',
-      icon: roomLocked ? <LockOpenIcon fontSize="small" /> : <LockIcon fontSize="small" />,
-      onClick: toggleRoomLock,
-    }] : []),
-    ...(recorder.supported && !isMobile ? [{
-      key: 'record',
-      group: 'Meeting',
-      label: recorder.recording ? 'Stop recording' : 'Record meeting',
-      secondary: recorder.recording ? undefined : 'Saved to your device',
-      icon: recorder.recording ? <StopRecordIcon fontSize="small" color="error" /> : <RecordIcon fontSize="small" />,
-      onClick: () => { void handleToggleRecording(); },
-    }] : []),
     {
       key: 'whiteboard',
-      group: 'Meeting',
-      label: !wbState.active ? 'Start a whiteboard' : showWhiteboard ? 'Hide whiteboard' : 'Show whiteboard',
+      label: !wbState.active ? 'Whiteboard' : showWhiteboard ? 'Hide whiteboard' : 'Show whiteboard',
       icon: <WhiteboardIcon fontSize="small" />,
       onClick: () => { void handleWhiteboardItem(); },
     },
-    { key: 'search', group: 'Meeting', label: 'Search all actions', secondary: 'Ctrl + K', icon: <SearchIcon fontSize="small" />, onClick: () => setPaletteOpen(true) },
-    { key: 'shortcuts', group: 'Meeting', label: 'Keyboard shortcuts', icon: <KeyboardIcon fontSize="small" />, onClick: () => setShortcutsOpen(true) },
+    ...(recorder.supported && !isMobile ? [{
+      key: 'record',
+      label: recorder.recording ? 'Stop recording' : 'Record meeting',
+      icon: recorder.recording ? <StopRecordIcon fontSize="small" color="error" /> : <RecordIcon fontSize="small" />,
+      onClick: () => { void handleToggleRecording(); },
+    }] : []),
+    ...(pipSupported ? [{
+      key: 'pip',
+      label: pipActive ? 'Close picture-in-picture' : 'Picture-in-picture',
+      icon: <PipIcon fontSize="small" />,
+      onClick: handleTogglePip,
+    }] : []),
+    ...(isHost ? [{
+      key: 'host-tools',
+      label: 'Host tools',
+      icon: <HostControlsIcon fontSize="small" />,
+      onClick: () => setHostControlsOpen(true),
+    }] : []),
+    { key: 'settings', label: 'Settings', icon: <SettingsIcon fontSize="small" />, onClick: () => setSettingsOpen(true) },
+    ...(!isMobile ? [{
+      key: 'search',
+      label: 'Search all actions',
+      secondary: 'Ctrl + K',
+      icon: <SearchIcon fontSize="small" />,
+      onClick: () => setPaletteOpen(true),
+    }] : []),
   ];
 
   // Ctrl/Cmd+K: every action, findable by typing (with everyday synonyms).
@@ -1052,9 +1023,10 @@ export default function RoomPage() {
     ...(['auto', 'tiled', 'spotlight', 'sidebar'] as const).map((mode) => ({ id: `layout-${mode}`, label: `Layout: ${mode[0].toUpperCase()}${mode.slice(1)}`, keywords: ['layout', 'grid', 'view'], icon: <GridViewIcon fontSize="small" />, run: () => setLayoutMode(mode) })),
     { id: 'copy-link', label: 'Copy meeting link', keywords: ['invite', 'share link'], icon: <ContentCopyIcon fontSize="small" />, run: () => { void handleCopyLink(); } },
     ...(pipSupported ? [{ id: 'pip', label: pipActive ? 'Close mini player' : 'Open mini player', keywords: ['picture in picture', 'pip'], icon: <PipIcon fontSize="small" />, run: handleTogglePip }] : []),
+    { id: 'settings', label: 'Settings', keywords: ['preferences', 'sound effects', 'self view'], icon: <SettingsIcon fontSize="small" />, run: () => setSettingsOpen(true) },
     { id: 'shortcuts', label: 'Keyboard shortcuts', keywords: ['help', 'keys'], shortcut: '?', icon: <KeyboardIcon fontSize="small" />, run: () => setShortcutsOpen(true) },
     ...(isHost ? [
-      { id: 'host-controls', label: 'Host controls', keywords: ['disable chat', 'permissions'], icon: <HostControlsIcon fontSize="small" />, run: () => setHostControlsOpen(true) },
+      { id: 'host-controls', label: 'Host tools', keywords: ['host controls', 'disable chat', 'permissions'], icon: <HostControlsIcon fontSize="small" />, run: () => setHostControlsOpen(true) },
       { id: 'lock', label: roomLocked ? 'Unlock meeting' : 'Lock meeting', keywords: ['knock', 'admit', 'waiting room'], icon: <LockIcon fontSize="small" />, run: toggleRoomLock },
       { id: 'breakouts', label: 'Breakout rooms', keywords: ['groups', 'split'], icon: <BreakoutIcon fontSize="small" />, run: () => setBreakoutOpen(true) },
       { id: 'attendance', label: 'Download attendance', keywords: ['report', 'csv'], icon: <AttendanceIcon fontSize="small" />, run: handleDownloadAttendance },
@@ -1967,15 +1939,11 @@ export default function RoomPage() {
               onToggleTranscript={handleToggleTranscript}
               showPeople={showPeople} peopleCount={people.length} onTogglePeople={handleTogglePeople}
               layoutMode={layoutMode} onLayoutChange={setLayoutMode}
-              soundEnabled={soundEnabled} onToggleSound={handleToggleSound}
-              pipSupported={pipSupported} pipActive={pipActive} onTogglePip={handleTogglePip}
-              onCopyLink={handleCopyLink}
               onLeave={handleLeave}
               micGain={micGain} onMicGainChange={setMicGain}
               outputVolume={outputVolume} onOutputVolumeChange={setOutputVolume}
               showPinToggle={hasScreen} pinned={controlsPinned} onTogglePin={() => setControlsPinned((v) => !v)}
               moreItems={moreItems}
-              moreGroupOrder={['Host tools', 'Meeting', 'Your video']}
               shareDisabledReason={!isHost && !policy.allowScreenShare ? 'Presenting is turned off by the host' : undefined}
               reactDisabledReason={!isHost && !policy.allowReactions ? 'Reactions are turned off by the host' : undefined}
               showActivities={showActivities}
@@ -2071,7 +2039,31 @@ export default function RoomPage() {
 
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <CommandPalette open={paletteOpen} commands={paletteCommands} onClose={() => setPaletteOpen(false)} />
-      {isHost && <HostControlsDialog open={hostControlsOpen} onClose={() => setHostControlsOpen(false)} policy={policy} onChange={changePolicy} />}
+      {isHost && (
+        <HostToolsDialog
+          open={hostControlsOpen}
+          onClose={() => setHostControlsOpen(false)}
+          policy={policy}
+          onPolicyChange={changePolicy}
+          locked={roomLocked}
+          onToggleLock={toggleRoomLock}
+          breakoutsOpen={breakouts.state?.active ? breakouts.state.rooms.length : 0}
+          onOpenBreakouts={() => setBreakoutOpen(true)}
+          onDownloadAttendance={handleDownloadAttendance}
+          onMuteAll={() => handleMuteAll()}
+        />
+      )}
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        receiveVideo={receiveVideo}
+        onReceiveVideoChange={(on) => { void setReceiveVideo(on); }}
+        showSelf={!hideSelf}
+        onShowSelfChange={(on) => { if (on === hideSelf) toggleHideSelf(); }}
+        soundEnabled={soundEnabled}
+        onToggleSound={handleToggleSound}
+        onShowShortcuts={() => setShortcutsOpen(true)}
+      />
       {isHost && breakoutOpen && (
         <BreakoutDialog
           open

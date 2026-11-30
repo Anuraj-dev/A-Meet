@@ -20,7 +20,8 @@ test('host opens breakout rooms, messages them, then brings everyone back', asyn
   await expect(pageA.getByTestId('participant-roster').getByRole('img', { name: guest.name })).toBeVisible({ timeout: 15_000 });
 
   await pageA.getByRole('button', { name: 'More options' }).click();
-  await pageA.getByRole('menuitem', { name: /Breakout rooms/ }).click();
+  await pageA.getByRole('menuitem', { name: 'Host tools' }).click();
+  await pageA.getByRole('dialog', { name: 'Host tools' }).getByRole('button', { name: /Breakout rooms/ }).click();
   const dialog = pageA.getByRole('dialog', { name: 'Breakout rooms' });
   await dialog.getByLabel('Number of rooms').fill('1');
   await dialog.getByRole('button', { name: 'Open rooms' }).click();

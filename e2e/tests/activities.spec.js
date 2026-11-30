@@ -76,7 +76,7 @@ test('Q&A: anonymous question, upvote, host marks answered', async ({ browser })
 test('whiteboard: started by one peer, strokes appear for the other', async ({ browser }) => {
   const { pageA, pageB, close } = await joinedPair(browser);
   await pageA.getByRole('button', { name: 'More options' }).click();
-  await pageA.getByRole('menuitem', { name: 'Start a whiteboard' }).click();
+  await pageA.getByRole('menuitem', { name: 'Whiteboard' }).click();
 
   const canvasA = pageA.getByLabel('Whiteboard canvas');
   const canvasB = pageB.getByLabel('Whiteboard canvas');

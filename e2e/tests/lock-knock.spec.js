@@ -15,7 +15,10 @@ async function lockedRoom(browser) {
   await pageA.waitForURL(/\/room\/[a-z]{3}-[a-z]{4}-[a-z]{3}/);
   const roomId = new URL(pageA.url()).pathname.replace('/room/', '');
   await pageA.getByRole('button', { name: 'More options' }).click();
-  await pageA.getByRole('menuitem', { name: /Lock meeting/ }).click();
+  await pageA.getByRole('menuitem', { name: 'Host tools' }).click();
+  const tools = pageA.getByRole('dialog', { name: 'Host tools' });
+  await tools.getByRole('switch', { name: 'Lock meeting' }).click();
+  await tools.getByRole('button', { name: 'Done' }).click();
   await expect(pageA.getByLabel('Meeting locked — unlock')).toBeVisible({ timeout: 15_000 });
   return { ...peers, roomId };
 }

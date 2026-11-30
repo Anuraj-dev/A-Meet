@@ -19,7 +19,8 @@ test('the admin downloads an attendance CSV listing everyone who joined', async 
 
   await pageA.getByRole('button', { name: 'More options' }).click();
   const download = pageA.waitForEvent('download');
-  await pageA.getByRole('menuitem', { name: /Download attendance/ }).click();
+  await pageA.getByRole('menuitem', { name: 'Host tools' }).click();
+  await pageA.getByRole('dialog', { name: 'Host tools' }).getByRole('button', { name: 'Download attendance' }).click();
   const file = await download;
   expect(file.suggestedFilename()).toBe(`a-meet-${roomId}-attendance.csv`);
   const csv = await readFile(await file.path(), 'utf8');

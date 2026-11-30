@@ -23,6 +23,11 @@
   /left/:roomId with Rejoin, command palette (Ctrl/Cmd+K + More > Search all actions), lobby
   remembers camera/mic (exact saved id, falls back if unplugged), phone control bar (5 buttons;
   hand/people/activities move into More), one-time first-call tip.
+  Menu simplification: the More menu is ~6 items (backgrounds, whiteboard, record, PiP, Host
+  tools, Settings, search). Host tools = one dialog (permissions, lock, breakouts, attendance,
+  mute all); Settings = one dialog (incoming video, self view, sound effects, shortcuts). Copy
+  link lives only in the header. Phones get a 3-column tile row (hand, people, polls, react,
+  transcript, audio) at the top of More.
   Also: npm audit fix (main's audit gate was red) and
   restored the TURN-over-TLS README section (coturn doc test was red on main).
   Next candidates: chat reactions/pins, PWA install, noise-cancellation toggle, dial-in is out
