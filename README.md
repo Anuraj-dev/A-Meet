@@ -43,6 +43,7 @@ The API server is Express and Socket.io. It starts mediasoup worker subprocesses
 - **Attendance report.** The admin downloads a CSV of everyone who joined, when they first joined and last left, and how many minutes they spent in the meeting.
 - **Host controls and chat extras.** The admin can turn chat, presenting and reactions off for everyone else, and pin a chat message for the whole room. Anyone can react to chat messages with emoji.
 - **Comfort settings.** Turn off incoming video to save data (audio and presentations keep flowing), hide your own tile, and your raised hand lowers itself once you start talking. The lobby shows who is already in the call.
+- **Small things that save time.** Ctrl+K (or More > Search all actions) finds any action by typing. Talk while muted and a one-tap Unmute prompt appears. Leaving shows how long you were there and a Rejoin button. The lobby remembers your camera and microphone. On phones the control bar keeps just the essentials.
 - **Installable app.** A-Meet installs as a standalone app with a New meeting shortcut.
 - **Connection quality.** Signal bars in the header show round-trip time and packet loss from live WebRTC stats, and a notice appears when your connection stays poor.
 - **Meeting lock and ask to join.** The admin can lock a meeting. People already in the call stay; newcomers ask to join from the lobby, and the admin admits or denies them from a pop-up. The server enforces the lock for presence and for media.

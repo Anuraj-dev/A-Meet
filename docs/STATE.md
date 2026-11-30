@@ -19,6 +19,10 @@
   control bar, unified warm panels/dialogs, landing feature strip). Two real bugs found by
   E2E and fixed: camera-on-after-join black self tile (play() on srcObject swap) and early
   camera click dropped before media setup.
+  UX round: "You're muted" hint (local clone of the mic, speech detector), post-call screen
+  /left/:roomId with Rejoin, command palette (Ctrl/Cmd+K + More > Search all actions), lobby
+  remembers camera/mic (exact saved id, falls back if unplugged), phone control bar (5 buttons;
+  hand/people/activities move into More), one-time first-call tip.
   Also: npm audit fix (main's audit gate was red) and
   restored the TURN-over-TLS README section (coturn doc test was red on main).
   Next candidates: chat reactions/pins, PWA install, noise-cancellation toggle, dial-in is out
@@ -111,6 +115,9 @@
   video draws every tile and will fool colour/edge checks.
 - **Heavy MediaPipe E2E flakes with many workers on a 4-core box**; run with `--workers=1`
   (CI already does).
+- **Chrome's default fake mic is a sparse beep** — the muted-speech detector rightly ignores it;
+  E2E for that feature launches Chrome with a speech-like WAV (`--use-file-for-fake-audio-capture`).
+- **Lobby tests must clear localStorage** (remembered devices persist between tests).
 - **Collab state is in-memory** (polls, Q&A, whiteboard, recorders, AI notes, lock/knocks): a
   server restart clears it and re-opens locked rooms. Intentional for now.
 - **Poll/Q&A broadcasts are per-recipient** (`getRoomSockets` fan-out) — never `io.to(room)`
