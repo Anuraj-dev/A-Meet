@@ -26,6 +26,8 @@ import { useHostModeration } from '../hooks/useHostModeration';
 import { useRoomLayout } from '../hooks/useRoomLayout';
 import { useScreenShare } from '../hooks/useScreenShare';
 import { useCallShortcuts } from '../hooks/useCallShortcuts';
+import { useCollab } from '../hooks/useCollab';
+import ActivitiesPanel from '../components/ActivitiesPanel';
 import ShortcutsDialog from '../components/ShortcutsDialog';
 import VideoTile from '../components/VideoTile';
 import RemoteAudio from '../components/RemoteAudio';
@@ -54,7 +56,7 @@ import { downloadTranscript, mergeTranscriptEntries } from '../utils/transcript'
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '👏', '🎉'];
 const TRANSCRIPT_CONSENT_KEY = 'ameet:transcription-consent-v2';
 
-type ActivePanel = 'chat' | 'people' | 'transcript' | null;
+type ActivePanel = 'chat' | 'people' | 'transcript' | 'activities' | null;
 type ContributorViewState = {
   status: 'idle' | TranscriptContributorState['status'];
   provider: string | null;
@@ -110,6 +112,7 @@ export default function RoomPage() {
   const showChat = activePanel === 'chat';
   const showPeople = activePanel === 'people';
   const showTranscript = activePanel === 'transcript';
+  const showActivities = activePanel === 'activities';
   const [transcriptState, setTranscriptState] = useState<TranscriptState>({
     active: false, startedAt: null, startedBy: null, stoppedAt: null,
   });
@@ -148,6 +151,11 @@ export default function RoomPage() {
   const userRef = useRef(user);
   useEffect(() => { userRef.current = user; }, [user]);
   const peerStatesRef = useRef<Record<string, PeerState>>({});
+
+  // Polls + Q&A (server-authoritative; per-user tailored state).
+  const collab = useCollab(socket);
+  const { markSeen: markActivitiesSeen } = collab;
+  useEffect(() => { if (showActivities) markActivitiesSeen(); }, [showActivities, markActivitiesSeen, collab.unseen]);
 
   // Reaction feature (per-tile + floating stream + sound) lives in its own hook.
   const { activeReactions, floatingReactions, sendReaction } = useReactions({
@@ -479,6 +487,9 @@ export default function RoomPage() {
   };
   const handleTogglePeople = () => {
     setActivePanel((p) => (p === 'people' ? null : 'people'));
+  };
+  const handleToggleActivities = () => {
+    setActivePanel((p) => (p === 'activities' ? null : 'activities'));
   };
   const openChat = () => { setActivePanel('chat'); setUnreadCount(0); };
 
@@ -1423,6 +1434,9 @@ export default function RoomPage() {
               outputVolume={outputVolume} onOutputVolumeChange={setOutputVolume}
               showPinToggle={hasScreen} pinned={controlsPinned} onTogglePin={() => setControlsPinned((v) => !v)}
               moreItems={moreItems}
+              showActivities={showActivities}
+              activitiesBadge={collab.unseen}
+              onToggleActivities={handleToggleActivities}
             />
           </Box>
 
@@ -1462,6 +1476,23 @@ export default function RoomPage() {
             onRemove={handleHostRemove}
             onMuteAll={handleMuteAll}
             onAskUnmuteAll={handleAskUnmuteAll}
+          />
+        )}
+        {showActivities && (
+          <ActivitiesPanel
+            polls={collab.polls}
+            questions={collab.questions}
+            isHost={isHost}
+            currentUserId={user?.id}
+            createPoll={collab.createPoll}
+            vote={collab.vote}
+            closePoll={collab.closePoll}
+            ask={collab.ask}
+            upvote={collab.upvote}
+            markAnswered={collab.markAnswered}
+            pin={collab.pin}
+            deleteQuestion={collab.deleteQuestion}
+            onClose={() => setActivePanel(null)}
           />
         )}
         <TranscriptPanel

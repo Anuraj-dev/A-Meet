@@ -47,3 +47,8 @@ export function isUserInRoom(roomId: string, userId: string) {
 export function getUserRoom(socketId: string) {
   return socketRoom.get(socketId) ?? null;
 }
+
+/** Every socket in a room (including a user's extra tabs) with its user. */
+export function getRoomSockets(roomId: string): Array<[string, AuthUser]> {
+  return [...(rooms.get(roomId)?.entries() ?? [])];
+}

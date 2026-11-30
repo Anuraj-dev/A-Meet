@@ -1,6 +1,9 @@
 import { addUser, removeUser, getRoomUsers, isUserInRoom, getUserRoom } from './room-manager.js';
 import { registerWebrtcHandlers } from './webrtc.js';
 import { registerSfuHandlers } from './sfu-handlers.js';
+import {
+  cancelCollabExpiry, emitCollabSnapshot, registerCollabHandlers, scheduleCollabExpiry,
+} from './collab-handlers.js';
 import { Room } from '../models/Room.js';
 import { isRoomAdmin } from '../rooms/room-admin.js';
 import {
@@ -56,6 +59,7 @@ export function registerHandlers(io: Server) {
     // client now drives the SFU path (M4) instead.
     registerWebrtcHandlers(io, socket);
     registerSfuHandlers(io, socket);
+    registerCollabHandlers(io, socket);
 
     socket.on('join-room', socketRateLimiter.guard(socket, 'signaling', 'join-room', (roomId) => {
       if (!roomId || typeof roomId !== 'string') return;
@@ -73,6 +77,7 @@ export function registerHandlers(io: Server) {
       socket.join(roomId);
       addUser(roomId, socket.id, socket.user);
       cancelTranscriptExpiry(roomId);
+      cancelCollabExpiry(roomId);
 
       logger.info({ event: 'room.joined', roomId, socketId: socket.id, userId: socket.user?.id }, 'user joined room');
 
@@ -81,6 +86,7 @@ export function registerHandlers(io: Server) {
         ...getTranscriptSnapshot(roomId),
         configured: transcriptionConfigured(),
       });
+      emitCollabSnapshot(socket, roomId);
       if (!alreadyPresent && !rejoinedInGrace) {
         // Tag the join with the socketId so peers can target this socket for host
         // moderation even with the SFU media path off (matches getRoomUsers).
@@ -111,7 +117,7 @@ export function registerHandlers(io: Server) {
         socket.to(roomId).emit('user-left', user);
       }
       void stopContributor(socket.id);
-      if (getRoomUsers(roomId).length === 0) scheduleTranscriptExpiry(roomId);
+      if (getRoomUsers(roomId).length === 0) { scheduleTranscriptExpiry(roomId); scheduleCollabExpiry(roomId); }
     });
 
     socket.on('chat-message', socketRateLimiter.guard(socket, 'chat', 'chat-message', (...args: unknown[]) => {
@@ -237,7 +243,7 @@ export function registerHandlers(io: Server) {
         if (!isUserInRoom(roomId, user.id)) {
           io.to(roomId).emit('user-left', user);
         }
-        if (getRoomUsers(roomId).length === 0) scheduleTranscriptExpiry(roomId);
+        if (getRoomUsers(roomId).length === 0) { scheduleTranscriptExpiry(roomId); scheduleCollabExpiry(roomId); }
       }, LEAVE_GRACE_MS));
     });
   });

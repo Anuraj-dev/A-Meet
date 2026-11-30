@@ -14,6 +14,7 @@ import {
   ContentCopy as ContentCopyIcon,
   AutoAwesomeMosaic as AutoLayoutIcon,
   Check as CheckIcon,
+  Interests as ActivitiesIcon,
   EmojiEmotions as EmojiEmotionsIcon,
   GridView as TiledIcon,
   KeyboardArrowDown as KeyboardArrowDownIcon,
@@ -82,6 +83,7 @@ export interface ControlBarProps {
   showPinToggle?: boolean; pinned?: boolean; onTogglePin?: () => void;
   /** Feature entries injected by the room (activities, tools) into the More menu. */
   moreItems?: MoreMenuItem[];
+  showActivities?: boolean; activitiesBadge?: number; onToggleActivities?: () => void;
 }
 
 export interface MoreMenuItem {
@@ -155,6 +157,7 @@ export default function ControlBar({
   outputVolume = 1, onOutputVolumeChange,
   showPinToggle = false, pinned = false, onTogglePin,
   moreItems = [],
+  showActivities = false, activitiesBadge = 0, onToggleActivities,
 }: ControlBarProps) {
   const isMobile = useMediaQuery((t) => t.breakpoints.down('sm'));
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
@@ -293,6 +296,18 @@ export default function ControlBar({
           badge={peopleCount > 1 ? peopleCount : 0}
         >
           <PeopleAltIcon />
+        </CircleButton>
+      )}
+
+      {onToggleActivities && (
+        <CircleButton
+          title={showActivities ? 'Hide activities' : 'Show activities'}
+          onClick={onToggleActivities}
+          variant={showActivities ? 'active' : 'idle'}
+          pressed={showActivities}
+          badge={!showActivities ? activitiesBadge : 0}
+        >
+          <ActivitiesIcon />
         </CircleButton>
       )}
 

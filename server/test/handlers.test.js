@@ -31,6 +31,12 @@ vi.mock('../src/transcription/meeting-transcription.js', () => ({
   stopRoomContributors: vi.fn(),
   sendContributorAudio: vi.fn(),
 }));
+vi.mock('../src/socket/collab-handlers.js', () => ({
+  registerCollabHandlers: vi.fn(),
+  emitCollabSnapshot: vi.fn(),
+  scheduleCollabExpiry: vi.fn(),
+  cancelCollabExpiry: vi.fn(),
+}));
 vi.mock('../src/config/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
 }));
@@ -38,6 +44,9 @@ vi.mock('../src/config/logger.js', () => ({
 import { registerHandlers } from '../src/socket/handlers.js';
 import { registerWebrtcHandlers } from '../src/socket/webrtc.js';
 import { registerSfuHandlers } from '../src/socket/sfu-handlers.js';
+import {
+  registerCollabHandlers, emitCollabSnapshot, scheduleCollabExpiry, cancelCollabExpiry,
+} from '../src/socket/collab-handlers.js';
 // The REAL limiter — handlers.test.js deliberately does not mock it, so the
 // chat guard these tests exercise is the production one, wired with production
 // options and the production env bucket config.
@@ -133,6 +142,11 @@ describe('registerHandlers — connection wiring', () => {
     expect(registerWebrtcHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
     expect(registerSfuHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
   });
+
+  it('registers the polls / Q&A handlers for each socket', () => {
+    const { io } = setup();
+    expect(registerCollabHandlers).toHaveBeenCalledWith(io, expect.objectContaining({ id: 'sock-1' }));
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -163,6 +177,18 @@ describe('join-room', () => {
     expect(cancelTranscriptExpiry).toHaveBeenCalledWith(ROOM);
     expect(socketEmits.some((e) => e.event === 'room-users')).toBe(true);
     expect(socketEmits.some((e) => e.event === 'transcript-snapshot')).toBe(true);
+    expect(emitCollabSnapshot).toHaveBeenCalledWith(socket, ROOM);
+    expect(cancelCollabExpiry).toHaveBeenCalledWith(ROOM);
+  });
+
+  it('schedules polls / Q&A expiry when the last user leaves', () => {
+    const { handlers } = setup();
+    removeUser.mockReturnValue({ roomId: ROOM, user: USER });
+    getRoomUsers.mockReturnValue([]);
+
+    handlers['leave-room']();
+
+    expect(scheduleCollabExpiry).toHaveBeenCalledWith(ROOM);
   });
 
   it('emits user-joined to peers (tagged with the socketId) when the user was not already present', () => {

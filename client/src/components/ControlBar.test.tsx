@@ -415,4 +415,19 @@ describe('ControlBar', () => {
       expect(onClick).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('activities', () => {
+    it('shows an Activities toggle with an unseen badge when wired', () => {
+      const props = renderBar({ onToggleActivities: vi.fn(), showActivities: false, activitiesBadge: 2 });
+      const button = screen.getByRole('button', { name: 'Show activities' });
+      expect(button).toHaveTextContent('2');
+      fireEvent.click(button);
+      expect(props.onToggleActivities).toHaveBeenCalled();
+    });
+
+    it('is hidden when not wired', () => {
+      renderBar();
+      expect(screen.queryByRole('button', { name: /activities/i })).not.toBeInTheDocument();
+    });
+  });
 });

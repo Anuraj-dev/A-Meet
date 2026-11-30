@@ -5,6 +5,7 @@
 import type { WebRtcServerToClientEvents } from './webrtc';
 import type { AuthUserDto } from './dto';
 import type { SocketAck } from './sfu';
+import type { CollabClientToServerEvents, CollabServerToClientEvents } from './collab';
 
 export interface RoomUser extends AuthUserDto { socketId?: string }
 export interface ChatMessagePayload {
@@ -87,7 +88,7 @@ export interface SfuHandRaiseUpdatePayload {
   raised: boolean;
 }
 
-export interface ServerToClientEvents extends WebRtcServerToClientEvents {
+export interface ServerToClientEvents extends WebRtcServerToClientEvents, CollabServerToClientEvents {
   [SocketEvent.HandRaised]: (payload: HandRaisedPayload) => void;
   [SocketEvent.SfuHandRaiseUpdate]: (payload: SfuHandRaiseUpdatePayload) => void;
   'sfu-new-producer': (payload: import('./sfu').SfuProducerDescriptor) => void;
@@ -112,7 +113,7 @@ export interface ServerToClientEvents extends WebRtcServerToClientEvents {
   'sfu-removed': () => void;
 }
 
-export interface RoomClientToServerEvents {
+export interface RoomClientToServerEvents extends CollabClientToServerEvents {
   'join-room': (roomId: string) => void;
   'leave-room': (roomId?: string) => void;
   'chat-message': (payload: { text: string }, callback: (response: SendChatMessageAck) => void) => void;
