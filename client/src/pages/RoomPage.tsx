@@ -42,6 +42,7 @@ import { formatDuration, useTalkTime } from '../hooks/useTalkTime';
 import { useRecorder } from '../hooks/useRecorder';
 import { useHandQueue } from '../hooks/useHandQueue';
 import { useAutoLowerHand } from '../hooks/useAutoLowerHand';
+import { useMutedSpeechHint } from '../hooks/useMutedSpeechHint';
 import BackgroundPicker from '../components/BackgroundPicker';
 import {
   BACKGROUND_PREF_KEY, LEGACY_BLUR_KEY, parseBackgroundChoice, type BackgroundChoice,
@@ -863,6 +864,12 @@ export default function RoomPage() {
   const handleToggleAudio = () => { playSound(localAudioOn ? 'toggleOff' : 'toggleOn'); toggleAudio(); };
   const handleToggleVideo = () => { playSound(localVideoOn ? 'toggleOff' : 'toggleOn'); toggleVideo(); };
   const handleToggleHand = () => { if (!handRaised) playSound('raiseHand'); toggleHand(); };
+  const [mutedHint, setMutedHint] = useState(false);
+  useMutedSpeechHint({
+    track: hasMic ? localStream?.getAudioTracks()[0] ?? null : null,
+    muted: !localAudioOn,
+    onHint: () => setMutedHint(true),
+  });
   useAutoLowerHand({
     handRaised,
     speaking: activeSpeaker === selfId && localAudioOn,
@@ -2019,6 +2026,29 @@ export default function RoomPage() {
       <Snackbar open={meetingEndedSnack} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
         <Alert severity="info" variant="filled" sx={{ width: '100%' }}>
           The meeting has been ended by the meeting admin.
+        </Alert>
+      </Snackbar>
+
+      {/* Talking while muted — local-only detection, one-tap fix */}
+      <Snackbar
+        open={mutedHint && !localAudioOn}
+        autoHideDuration={6000}
+        onClose={() => setMutedHint(false)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+        sx={{ bottom: { xs: 90, sm: 112 } }}
+      >
+        <Alert
+          severity="info"
+          variant="filled"
+          icon={false}
+          sx={{ alignItems: 'center', bgcolor: 'rgba(36,26,20,0.96)', color: 'text.primary', border: '1px solid rgba(255,255,255,0.1)', boxShadow: '0 12px 32px rgba(0,0,0,0.5)' }}
+          action={
+            <Button size="small" variant="contained" onClick={() => { setMutedHint(false); handleToggleAudio(); }}>
+              Unmute
+            </Button>
+          }
+        >
+          <strong>You&apos;re muted.</strong> Hold Space to talk, or press Ctrl+D.
         </Alert>
       </Snackbar>
 
