@@ -210,6 +210,8 @@ export default function RoomPage() {
   const [isHost, setIsHost] = useState(false);
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [joinedAt] = useState(() => Date.now());
+  const joinedAtRef = useRef(joinedAt);
   // Bottom-left transient flashes: join/leave, chat previews, copy confirmation.
   const [notes, setNotes] = useState<RoomNotificationNote[]>([]);
   const noteIdRef = useRef(0);
@@ -691,7 +693,7 @@ export default function RoomPage() {
     });
     socket.on('sfu-meeting-ended', () => {
       setMeetingEndedSnack(true);
-      setTimeout(() => navigate('/'), 2500);
+      setTimeout(() => navigate(`/left/${roomId}`, { replace: true, state: { reason: 'ended' } }), 1500);
     });
     // The `sfu-reaction` subscription lives in the useReactions hook.
     // Separate listener purely for the raise-hand cue (peers only; server
@@ -737,7 +739,7 @@ export default function RoomPage() {
     const onRemoved = () => {
       playSound('callEnd');
       setMeetingEndedSnack(false);
-      navigate('/', { state: { removed: true } });
+      navigate(`/left/${roomId}`, { replace: true, state: { reason: 'removed' } });
     };
     socket.on('sfu-force-muted', onForceMuted);
     socket.on('sfu-unmute-request', onUnmuteRequest);
@@ -748,7 +750,7 @@ export default function RoomPage() {
       socket.off('sfu-hand-lowered', onHandLowered);
       socket.off('sfu-removed', onRemoved);
     };
-  }, [localAudioOn, toggleAudio, navigate, pushNote]);
+  }, [localAudioOn, toggleAudio, navigate, pushNote, roomId]);
 
   const handleToggleChat = () => {
     setActivePanel((p) => {
@@ -882,7 +884,15 @@ export default function RoomPage() {
   const doLeave = (endForAll = false) => {
     playSound('callEnd');
     if (endForAll) socket.emit('sfu-end-meeting');
-    navigate('/');
+    navigate(`/left/${roomId}`, {
+      replace: true,
+      state: {
+        reason: endForAll ? 'ended' : 'left',
+        durationMs: Date.now() - joinedAtRef.current,
+        audioOn: localAudioOn,
+        videoOn: localVideoOn,
+      },
+    });
   };
   const handleLeave = () => {
     if (isHost) { setLeaveDialogOpen(true); return; }

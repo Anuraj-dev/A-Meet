@@ -113,3 +113,25 @@ test.describe('right-rail panel switching', () => {
     await context.close();
   });
 });
+
+test('leaving shows the post-call screen, and Rejoin puts you back in the call', async ({ browser }) => {
+  const { createPeers } = await import('../helpers/peers.js');
+  const host = { id: 'f5f5f5f5f5f5f5f5f5f5f5f5', name: 'Lou Leaver', email: 'lou@example.com', avatar: '' };
+  const other = { id: 'f6f6f6f6f6f6f6f6f6f6f6f6', name: 'Oz', email: 'oz@example.com', avatar: '' };
+  const { pageA, close } = await createPeers(browser, { users: [host, other] });
+  await pageA.goto('/');
+  await pageA.getByRole('button', { name: 'New meeting' }).click();
+  await pageA.waitForURL(/\/room\/[a-z]{3}-[a-z]{4}-[a-z]{3}/);
+  const roomId = new URL(pageA.url()).pathname.replace('/room/', '');
+
+  await pageA.getByRole('button', { name: 'Leave call' }).click();
+  // The meeting creator is asked whether to end the meeting for everyone.
+  await pageA.getByRole('dialog').getByRole('button', { name: 'Leave call' }).click();
+  await expect(pageA.getByRole('heading', { name: 'You left the meeting' })).toBeVisible({ timeout: 15_000 });
+  await expect(pageA).toHaveURL(new RegExp(`/left/${roomId}$`));
+
+  await pageA.getByRole('button', { name: 'Rejoin' }).click();
+  await pageA.waitForURL(new RegExp(`/room/${roomId}$`));
+  await expect(pageA.getByRole('button', { name: 'Leave call' })).toBeVisible({ timeout: 15_000 });
+  await close();
+});
