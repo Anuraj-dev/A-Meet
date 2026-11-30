@@ -9,6 +9,17 @@ import type { TypographyProps } from '@mui/material';
 import {
   ContentCopy as ContentCopyIcon,
   Keyboard as KeyboardIcon,
+  Search as SearchIcon,
+  MicNone as MicNoneIcon,
+  VideocamOutlined as VideocamOutlinedIcon,
+  PresentToAll as PresentToAllIcon,
+  PanToolOutlined as PanToolOutlinedIcon,
+  ChatBubbleOutlined as ChatBubbleOutlineIcon,
+  HowToVote as PollIcon,
+  DescriptionOutlined as DescriptionOutlinedIcon,
+  GridView as GridViewIcon,
+  PictureInPictureAlt as PipIcon,
+  CallEnd as CallEndIcon,
   AdminPanelSettings as HostControlsIcon,
   VideocamOff as NoIncomingVideoIcon,
   PersonOff as HideSelfIcon,
@@ -50,6 +61,7 @@ import {
 import KnockRequests from '../components/KnockRequests';
 import HostControlsDialog from '../components/HostControlsDialog';
 import BreakoutDialog from '../components/BreakoutDialog';
+import CommandPalette, { type PaletteCommand } from '../components/CommandPalette';
 import { useBreakouts } from '../hooks/useBreakouts';
 import { downloadAttendance } from '../utils/attendance-csv';
 import { useConnectionQuality } from '../hooks/useConnectionQuality';
@@ -210,6 +222,7 @@ export default function RoomPage() {
   const [isHost, setIsHost] = useState(false);
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [joinedAt] = useState(() => Date.now());
   const joinedAtRef = useRef(joinedAt);
   // Bottom-left transient flashes: join/leave, chat previews, copy confirmation.
@@ -913,6 +926,7 @@ export default function RoomPage() {
     onTogglePeople: handleTogglePeople,
     onToggleHand: handleToggleHand,
     onShowHelp: () => setShortcutsOpen(true),
+    onOpenPalette: () => setPaletteOpen(true),
   });
 
   const reportWb = (error: string | null) => {
@@ -1006,7 +1020,38 @@ export default function RoomPage() {
       icon: <WhiteboardIcon fontSize="small" />,
       onClick: () => { void handleWhiteboardItem(); },
     },
+    { key: 'search', group: 'Meeting', label: 'Search all actions', secondary: 'Ctrl + K', icon: <SearchIcon fontSize="small" />, onClick: () => setPaletteOpen(true) },
     { key: 'shortcuts', group: 'Meeting', label: 'Keyboard shortcuts', icon: <KeyboardIcon fontSize="small" />, onClick: () => setShortcutsOpen(true) },
+  ];
+
+  // Ctrl/Cmd+K: every action, findable by typing (with everyday synonyms).
+  const paletteCommands: PaletteCommand[] = [
+    { id: 'mic', label: localAudioOn ? 'Turn off microphone' : 'Turn on microphone', keywords: ['mute', 'unmute', 'mic', 'audio'], shortcut: 'Ctrl+D', icon: <MicNoneIcon fontSize="small" />, run: () => { if (hasMic) handleToggleAudio(); } },
+    { id: 'cam', label: localVideoOn ? 'Turn off camera' : 'Turn on camera', keywords: ['video', 'webcam'], shortcut: 'Ctrl+E', icon: <VideocamOutlinedIcon fontSize="small" />, run: handleToggleVideo },
+    { id: 'present', label: isScreenSharing ? 'Stop presenting' : 'Present your screen', keywords: ['share', 'screen', 'present'], icon: <PresentToAllIcon fontSize="small" />, run: handleToggleShare },
+    { id: 'hand', label: handRaised ? 'Lower hand' : 'Raise hand', keywords: ['question'], shortcut: 'Ctrl+Alt+H', icon: <PanToolOutlinedIcon fontSize="small" />, run: handleToggleHand },
+    ...['👍', '❤️', '😂', '🎉'].map((emoji) => ({ id: `react-${emoji}`, label: `React ${emoji}`, keywords: ['reaction', 'emoji'], icon: <span>{emoji}</span>, run: () => sendReaction(emoji) })),
+    { id: 'chat', label: showChat ? 'Hide chat' : 'Open chat', keywords: ['message', 'dm', 'private'], shortcut: 'Ctrl+Alt+C', icon: <ChatBubbleOutlineIcon fontSize="small" />, run: handleToggleChat },
+    { id: 'people', label: showPeople ? 'Hide people' : 'Show people', keywords: ['participants', 'roster'], shortcut: 'Ctrl+Alt+P', icon: <PeopleAltIcon fontSize="small" />, run: handleTogglePeople },
+    { id: 'activities', label: 'Polls and Q&A', keywords: ['activities', 'vote', 'question', 'poll'], icon: <PollIcon fontSize="small" />, run: () => setActivePanel('activities') },
+    { id: 'transcript', label: 'Transcript and AI notes', keywords: ['captions', 'summary', 'notes', 'ai'], icon: <DescriptionOutlinedIcon fontSize="small" />, run: handleToggleTranscript },
+    { id: 'whiteboard', label: wbState.active ? (showWhiteboard ? 'Hide whiteboard' : 'Show whiteboard') : 'Start a whiteboard', keywords: ['draw', 'sketch'], icon: <WhiteboardIcon fontSize="small" />, run: () => { void handleWhiteboardItem(); } },
+    { id: 'background', label: 'Backgrounds and effects', keywords: ['blur', 'virtual background'], icon: <BlurIcon fontSize="small" />, run: () => setBackgroundOpen(true) },
+    ...(recorder.supported ? [{ id: 'record', label: recorder.recording ? 'Stop recording' : 'Record meeting', keywords: ['record', 'save'], icon: <RecordIcon fontSize="small" />, run: () => { void handleToggleRecording(); } }] : []),
+    { id: 'data-saver', label: receiveVideo ? 'Turn off incoming video' : 'Turn on incoming video', keywords: ['data saver', 'bandwidth', 'slow'], icon: <NoIncomingVideoIcon fontSize="small" />, run: () => { void setReceiveVideo(!receiveVideo); } },
+    { id: 'hide-self', label: hideSelf ? 'Show self view' : 'Hide self view', icon: <HideSelfIcon fontSize="small" />, run: toggleHideSelf },
+    ...(['auto', 'tiled', 'spotlight', 'sidebar'] as const).map((mode) => ({ id: `layout-${mode}`, label: `Layout: ${mode[0].toUpperCase()}${mode.slice(1)}`, keywords: ['layout', 'grid', 'view'], icon: <GridViewIcon fontSize="small" />, run: () => setLayoutMode(mode) })),
+    { id: 'copy-link', label: 'Copy meeting link', keywords: ['invite', 'share link'], icon: <ContentCopyIcon fontSize="small" />, run: () => { void handleCopyLink(); } },
+    ...(pipSupported ? [{ id: 'pip', label: pipActive ? 'Close mini player' : 'Open mini player', keywords: ['picture in picture', 'pip'], icon: <PipIcon fontSize="small" />, run: handleTogglePip }] : []),
+    { id: 'shortcuts', label: 'Keyboard shortcuts', keywords: ['help', 'keys'], shortcut: '?', icon: <KeyboardIcon fontSize="small" />, run: () => setShortcutsOpen(true) },
+    ...(isHost ? [
+      { id: 'host-controls', label: 'Host controls', keywords: ['disable chat', 'permissions'], icon: <HostControlsIcon fontSize="small" />, run: () => setHostControlsOpen(true) },
+      { id: 'lock', label: roomLocked ? 'Unlock meeting' : 'Lock meeting', keywords: ['knock', 'admit', 'waiting room'], icon: <LockIcon fontSize="small" />, run: toggleRoomLock },
+      { id: 'breakouts', label: 'Breakout rooms', keywords: ['groups', 'split'], icon: <BreakoutIcon fontSize="small" />, run: () => setBreakoutOpen(true) },
+      { id: 'attendance', label: 'Download attendance', keywords: ['report', 'csv'], icon: <AttendanceIcon fontSize="small" />, run: handleDownloadAttendance },
+      { id: 'mute-all', label: 'Mute everyone', keywords: ['mute all'], icon: <MicNoneIcon fontSize="small" />, run: () => handleMuteAll() },
+    ] : []),
+    { id: 'leave', label: 'Leave call', keywords: ['hang up', 'exit', 'end'], icon: <CallEndIcon fontSize="small" />, run: handleLeave },
   ];
 
   async function handleCopyLink() {
@@ -2016,6 +2061,7 @@ export default function RoomPage() {
       </Box>
 
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <CommandPalette open={paletteOpen} commands={paletteCommands} onClose={() => setPaletteOpen(false)} />
       {isHost && <HostControlsDialog open={hostControlsOpen} onClose={() => setHostControlsOpen(false)} policy={policy} onChange={changePolicy} />}
       {isHost && breakoutOpen && (
         <BreakoutDialog

@@ -71,6 +71,16 @@ describe('useCallShortcuts', () => {
     expect(h.onToggleChat).toHaveBeenCalledTimes(1);
   });
 
+  it('Ctrl/Cmd+K opens the command palette, even while typing', () => {
+    const onOpenPalette = vi.fn();
+    renderHook(() => useCallShortcuts(handlers({ onOpenPalette })));
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(input, { key: 'k', metaKey: true });
+    expect(onOpenPalette).toHaveBeenCalledTimes(2);
+  });
+
   it('"?" opens the shortcut help', () => {
     const h = handlers();
     renderHook(() => useCallShortcuts(h));

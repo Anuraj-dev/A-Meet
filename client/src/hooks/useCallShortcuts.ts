@@ -9,6 +9,7 @@ export interface CallShortcutHandlers {
   onTogglePeople: () => void;
   onToggleHand: () => void;
   onShowHelp: () => void;
+  onOpenPalette?: () => void;
   /** Hold Space to talk while muted. Defaults to on. */
   pushToTalk?: boolean;
 }
@@ -21,6 +22,7 @@ export const CALL_SHORTCUTS: ReadonlyArray<{ keys: string; label: string }> = [
   { keys: 'Ctrl + Alt + C', label: 'Show / hide chat' },
   { keys: 'Ctrl + Alt + P', label: 'Show / hide people' },
   { keys: 'Ctrl + Alt + H', label: 'Raise / lower hand' },
+  { keys: 'Ctrl + K', label: 'Search all actions' },
   { keys: '?', label: 'Show keyboard shortcuts' },
 ];
 
@@ -74,6 +76,7 @@ export function useCallShortcuts(handlers: CallShortcutHandlers) {
         const key = e.key.toLowerCase();
         if (key === 'd') { e.preventDefault(); h.onToggleAudio(); return; }
         if (key === 'e') { e.preventDefault(); h.onToggleVideo(); return; }
+        if (key === 'k' && h.onOpenPalette) { e.preventDefault(); h.onOpenPalette(); return; }
         return;
       }
 
