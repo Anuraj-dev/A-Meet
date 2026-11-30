@@ -331,27 +331,30 @@ function master(cv: Canvas, targetLufs: number): RenderedCue {
   // Look-ahead limiter: centred min-filter then centred average, so gain is
   // always ≤ what each sample needs, and it moves smoothly (no clicks).
   const n = L.length;
-  const need = new Float64Array(n);
+  const rad = Math.round(0.0015 * sr);
+  // Only samples over the ceiling need work: spread each one's required gain
+  // over its look-ahead window (a centred min-filter, computed sparsely).
+  let mins: Float64Array | null = null;
   for (let i = 0; i < n; i += 1) {
     const p = Math.max(Math.abs(L[i]), Math.abs(R[i]));
-    need[i] = p > CEILING ? CEILING / p : 1;
+    if (p <= CEILING) continue;
+    mins ??= new Float64Array(n).fill(1);
+    const need = CEILING / p;
+    for (let j = Math.max(0, i - rad); j <= Math.min(n - 1, i + rad); j += 1) if (need < mins[j]) mins[j] = need;
   }
-  const rad = Math.round(0.0015 * sr);
-  const mins = new Float64Array(n);
-  for (let i = 0; i < n; i += 1) {
-    let m = 1;
-    for (let j = Math.max(0, i - rad); j <= Math.min(n - 1, i + rad); j += 1) if (need[j] < m) m = need[j];
-    mins[i] = m;
-  }
-  const half = rad >> 1;
-  const pre = new Float64Array(n + 1);
-  for (let i = 0; i < n; i += 1) pre[i + 1] = pre[i] + mins[i];
-  let rel = 1; const relCoef = Math.exp(-1 / (0.06 * sr));
-  for (let i = 0; i < n; i += 1) {
-    const a = Math.max(0, i - half); const b = Math.min(n, i + half + 1);
-    const avg = (pre[b] - pre[a]) / (b - a);
-    rel = Math.min(avg, 1 - (1 - rel) * relCoef);
-    L[i] *= rel; R[i] *= rel;
+  if (mins) {
+    // Centred average of the min-filter: always ≤ what each sample needs, and
+    // smooth (no clicks); then a 60 ms release back to unity.
+    const half = rad >> 1;
+    const pre = new Float64Array(n + 1);
+    for (let i = 0; i < n; i += 1) pre[i + 1] = pre[i] + mins[i];
+    let rel = 1; const relCoef = Math.exp(-1 / (0.06 * sr));
+    for (let i = 0; i < n; i += 1) {
+      const lo = Math.max(0, i - half); const hi = Math.min(n, i + half + 1);
+      const avg = (pre[hi] - pre[lo]) / (hi - lo);
+      rel = Math.min(avg, 1 - (1 - rel) * relCoef);
+      L[i] *= rel; R[i] *= rel;
+    }
   }
   // Trim the inaudible tail and fade the last few ms to true silence.
   const floor = 10 ** (-66 / 20);

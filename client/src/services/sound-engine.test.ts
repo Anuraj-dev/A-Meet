@@ -198,10 +198,13 @@ describe('sound engine — rendered cues', () => {
     expect(midiOf(dominant(off, 0.06, 0.2))).toBeLessThan(midiOf(dominant(off, 0, 0.035)));
   });
 
-  it('renders quickly enough to run on first use', () => {
-    const t = performance.now();
-    renderCue('callEnd', SR);
-    expect(performance.now() - t).toBeLessThan(250);
+  it('renders faster than real time, so a cue is ready before it could finish playing', () => {
+    for (const name of ['callEnd', 'knock', 'shareStart'] as SoundName[]) {
+      const t = performance.now();
+      const c = renderCue(name, SR);
+      const renderSeconds = (performance.now() - t) / 1000;
+      expect(renderSeconds, name).toBeLessThan(c.left.length / SR);
+    }
   });
 
   it('renders at other sample rates too', () => {

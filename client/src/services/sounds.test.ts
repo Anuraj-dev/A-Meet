@@ -1,9 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// Playback is tested against a lightweight stand-in renderer: these tests are
+// about what gets played and when, not the DSP (see sound-engine.test.ts).
 vi.mock('./sound-engine', async (importActual) => {
   const actual = await importActual<typeof import('./sound-engine')>();
-  return { ...actual, renderCue: vi.fn(actual.renderCue) };
+  const fake = (name: string, sampleRate = 48000, variant = 0) => {
+    const seed = Array.from(`${name}#${variant}`).reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 9973, 7);
+    const make = (k: number) => Float32Array.from({ length: 4800 }, (_, i) => Math.sin((i + seed) * 0.01 * k) * 0.1);
+    return { left: make(1), right: make(1.01), sampleRate };
+  };
+  return { ...actual, renderCue: vi.fn(fake) };
 });
 
 // ── Minimal fake Web Audio context that records what gets played ───────────────
