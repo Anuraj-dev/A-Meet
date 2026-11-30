@@ -399,3 +399,50 @@ describe('SFU host-moderation authorization', () => {
     });
   });
 });
+
+describe('host lowers raised hands', () => {
+  const handPeer = (raised = true) => ({ producers: new Map(), handRaised: raised });
+
+  it('host lowers one hand: target is told, room sees the update', async () => {
+    const { handlers, ioEmits } = setup({ userId: HOST_ID });
+    await joinRoom(handlers);
+    asHost();
+    const peer = handPeer();
+    getPeer.mockImplementation((_room, sid) => (sid === TARGET ? peer : null));
+
+    await handlers['sfu-lower-hand']({ socketId: TARGET });
+
+    expect(peer.handRaised).toBe(false);
+    expect(emittedTo(ioEmits, TARGET, 'sfu-hand-lowered')).toBe(true);
+    expect(ioEmits).toContainEqual({ target: ROOM, event: 'sfu-hand-raise-update', payload: { socketId: TARGET, raised: false } });
+  });
+
+  it('host lowers all hands at once', async () => {
+    const { handlers, ioEmits } = setup({ userId: HOST_ID });
+    await joinRoom(handlers);
+    asHost();
+    const a = handPeer(); const b = handPeer(false);
+    getRoom.mockReturnValue({ peers: new Map([['sa', a], ['sb', b]]) });
+
+    await handlers['sfu-lower-all-hands']();
+
+    expect(a.handRaised).toBe(false);
+    expect(emittedTo(ioEmits, 'sa', 'sfu-hand-lowered')).toBe(true);
+    expect(emittedTo(ioEmits, 'sb', 'sfu-hand-lowered')).toBe(false);
+  });
+
+  it('non-host cannot lower hands', async () => {
+    const { handlers, ioEmits } = setup({ userId: 'rando' });
+    await joinRoom(handlers);
+    asNonHost();
+    const peer = handPeer();
+    getPeer.mockImplementation(() => peer);
+    getRoom.mockReturnValue({ peers: new Map([['sa', peer]]) });
+
+    await handlers['sfu-lower-hand']({ socketId: TARGET });
+    await handlers['sfu-lower-all-hands']();
+
+    expect(peer.handRaised).toBe(true);
+    expect(ioEmits.some((e) => e.event === 'sfu-hand-lowered')).toBe(false);
+  });
+});

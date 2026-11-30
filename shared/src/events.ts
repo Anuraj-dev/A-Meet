@@ -113,6 +113,7 @@ export interface ServerToClientEvents extends WebRtcServerToClientEvents, Collab
   'sfu-force-muted': () => void;
   'sfu-unmute-request': (payload: { by: string }) => void;
   'sfu-removed': () => void;
+  'sfu-hand-lowered': (payload: { by: string }) => void;
 }
 
 export interface RoomClientToServerEvents extends CollabClientToServerEvents {

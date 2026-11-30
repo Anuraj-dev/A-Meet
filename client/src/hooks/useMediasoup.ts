@@ -391,6 +391,13 @@ export function useMediasoup(roomId: string, devices: MediaDevicesOptions = {}) 
     }
   }, []);
 
+  // The host lowered our hand server-side: mirror it locally (no echo).
+  useEffect(() => {
+    const onLowered = () => { handRaisedRef.current = false; setHandRaised(false); };
+    socket.on('sfu-hand-lowered', onLowered);
+    return () => { socket.off('sfu-hand-lowered', onLowered); };
+  }, []);
+
   const toggleHand = useCallback(() => {
     const raised = !handRaisedRef.current;
     handRaisedRef.current = raised;

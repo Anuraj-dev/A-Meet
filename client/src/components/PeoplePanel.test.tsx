@@ -235,4 +235,39 @@ describe('PeoplePanel', () => {
       expect(screen.queryByText(/spoke/i)).not.toBeInTheDocument();
     });
   });
+
+  describe('raised-hand queue', () => {
+    const raised = () => [
+      { id: 'me', name: 'Ada', isLocal: true, isHost: true },
+      { id: 'bob', name: 'Bob', handRaised: true, handOrder: 2 },
+      { id: 'cara', name: 'Cara', handRaised: true, handOrder: 1 },
+    ];
+
+    it('lists raised hands in queue order with their position', () => {
+      renderPanel({ people: raised() });
+      const names = screen.getAllByText(/^(Bob|Cara)$/).map((el) => el.textContent);
+      expect(names).toEqual(['Cara', 'Bob']);
+      expect(screen.getByLabelText('Hand raised, number 1 in queue')).toBeInTheDocument();
+    });
+
+    it('host can lower all hands', () => {
+      const onLowerAllHands = vi.fn();
+      renderPanel({ people: raised(), currentUserIsHost: true, onLowerAllHands });
+      fireEvent.click(screen.getByRole('button', { name: /lower all hands/i }));
+      expect(onLowerAllHands).toHaveBeenCalled();
+    });
+
+    it('host can lower one hand from the participant menu', () => {
+      const onLowerHand = vi.fn();
+      renderPanel({ people: raised(), currentUserIsHost: true, onLowerHand });
+      const menu = openMenuFor('Bob');
+      fireEvent.click(within(menu).getByRole('menuitem', { name: /lower hand/i }));
+      expect(onLowerHand).toHaveBeenCalledWith(expect.objectContaining({ id: 'bob' }));
+    });
+
+    it('no lower-all button when nobody has a hand up', () => {
+      renderPanel({ currentUserIsHost: true, onLowerAllHands: vi.fn() });
+      expect(screen.queryByRole('button', { name: /lower all hands/i })).not.toBeInTheDocument();
+    });
+  });
 });

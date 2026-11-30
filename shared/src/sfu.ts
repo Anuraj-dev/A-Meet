@@ -135,5 +135,7 @@ export type ClientToServerEvents = {
   'sfu-mute-all': () => void;
   'sfu-request-unmute': (payload: { socketId: string }) => void;
   'sfu-request-unmute-all': () => void;
+  'sfu-lower-hand': (payload: { socketId: string }) => void;
+  'sfu-lower-all-hands': () => void;
 } & import('./webrtc').WebRtcClientToServerEvents
   & import('./events').RoomClientToServerEvents;

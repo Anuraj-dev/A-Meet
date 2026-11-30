@@ -357,6 +357,22 @@ describe('useMediasoup', () => {
     expect(H.socket.emit).toHaveBeenCalledWith('sfu-raise-hand', { raised: false });
   });
 
+  it('clears the local raised hand when the host lowers it', async () => {
+    const { result } = mount();
+    await waitForSetup();
+    act(() => { result.current.toggleHand(); });
+    H.socket.emit.mockClear();
+
+    act(() => { H.socket._emit('sfu-hand-lowered', { by: 'Host' }); });
+
+    expect(result.current.handRaised).toBe(false);
+    // The server already knows; no echo back.
+    expect(H.socket.emit).not.toHaveBeenCalledWith('sfu-raise-hand', expect.anything());
+    // A reconnect must not re-assert the lowered hand.
+    await act(async () => { H.socket.connected = true; H.socket._emit('connect'); await Promise.resolve(); });
+    expect(H.socket.emit).not.toHaveBeenCalledWith('sfu-raise-hand', { raised: true });
+  });
+
   it('applies a clamped mic gain to the live gain node', async () => {
     const { result } = mount();
     await waitForSetup();

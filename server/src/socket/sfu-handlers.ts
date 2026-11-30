@@ -505,6 +505,32 @@ export function registerSfuHandlers(io: Server, socket: Socket) {
     logger.info({ event: 'host.muteAll', roomId, by: socket.id }, 'host muted all');
   });
 
+  // Host lowers a raised hand (one, or everyone's). The target's own client is
+  // told so its button resets; peers get the ordinary hand-state update.
+  function lowerHand(roomId: string, targetSocketId: string, peer = getPeer(roomId, targetSocketId)) {
+    if (!peer?.handRaised) return;
+    peer.handRaised = false;
+    io.to(targetSocketId).emit('sfu-hand-lowered', { by: socket.user?.name ?? 'The host' });
+    io.to(roomId).emit('sfu-hand-raise-update', { socketId: targetSocketId, raised: false });
+  }
+
+  socket.on('sfu-lower-hand', async (payload = {}) => {
+    const { error, value } = validateSfuPayload<{ socketId: string }>(
+      sfuSchemas['sfu-lower-hand'], payload,
+    );
+    if (error) return;
+    const roomId = await callerIsHost();
+    if (!roomId) return;
+    lowerHand(roomId, value.socketId);
+  });
+
+  socket.on('sfu-lower-all-hands', async () => {
+    const roomId = await callerIsHost();
+    if (!roomId) return;
+    for (const [targetSocketId, peer] of getRoom(roomId)?.peers ?? []) lowerHand(roomId, targetSocketId, peer);
+    logger.info({ event: 'host.lowerAllHands', roomId, by: socket.id }, 'host lowered all hands');
+  });
+
   // 16) Host asks one participant to unmute (a prompt; never forced).
   socket.on('sfu-request-unmute', async (payload = {}) => {
     const { error, value } = validateSfuPayload<{ socketId: string }>(

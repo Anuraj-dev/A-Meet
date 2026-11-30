@@ -67,6 +67,7 @@ export const sfuSchemas = {
   'sfu-host-mute': Joi.object({ socketId: idField.required() }),
   'sfu-host-remove': Joi.object({ socketId: idField.required() }),
   'sfu-request-unmute': Joi.object({ socketId: idField.required() }),
+  'sfu-lower-hand': Joi.object({ socketId: idField.required() }),
   'sfu-spotlight': Joi.object({ socketId: idField.allow(null).default(null) }),
 } as const;
 

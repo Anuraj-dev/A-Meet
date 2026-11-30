@@ -32,6 +32,7 @@ import { useCallShortcuts } from '../hooks/useCallShortcuts';
 import { useCollab } from '../hooks/useCollab';
 import { formatDuration, useTalkTime } from '../hooks/useTalkTime';
 import { useRecorder } from '../hooks/useRecorder';
+import { useHandQueue } from '../hooks/useHandQueue';
 import ActivitiesPanel from '../components/ActivitiesPanel';
 import { useWhiteboard } from '../hooks/useWhiteboard';
 import WhiteboardBoard from '../components/WhiteboardBoard';
@@ -558,6 +559,8 @@ export default function RoomPage() {
       pushNote({ kind: 'event', variant: 'info', text: 'You were muted by the meeting admin' });
     };
     const onUnmuteRequest = ({ by }: { by: string }) => setUnmuteRequestFrom(by ?? 'The meeting admin');
+    const onHandLowered = ({ by }: { by: string }) => pushNote({ kind: 'event', variant: 'info', text: `${by} lowered your hand` });
+    socket.on('sfu-hand-lowered', onHandLowered);
     const onRemoved = () => {
       playSound('callEnd');
       setMeetingEndedSnack(false);
@@ -569,6 +572,7 @@ export default function RoomPage() {
     return () => {
       socket.off('sfu-force-muted', onForceMuted);
       socket.off('sfu-unmute-request', onUnmuteRequest);
+      socket.off('sfu-hand-lowered', onHandLowered);
       socket.off('sfu-removed', onRemoved);
     };
   }, [localAudioOn, toggleAudio, navigate, pushNote]);
@@ -1303,7 +1307,7 @@ export default function RoomPage() {
   }
 
   // --- People / focus / moderation (M12) ---
-  const people: PersonItem[] = [
+  const peopleBase: PersonItem[] = [
     {
       id: selfId, name: user?.name ?? 'You', avatar: user?.avatar,
       audioOn: localAudioOn, videoOn: localVideoOn, handRaised,
@@ -1335,6 +1339,10 @@ export default function RoomPage() {
         isSpeaking: false, isLocal: false, isHost: false, pinned: pinnedKey === u.socketId,
       })),
   ];
+  const handQueue = useHandQueue(peopleBase);
+  const people: PersonItem[] = peopleBase.map((p) => (handQueue[p.id] ? { ...p, handOrder: handQueue[p.id] } : p));
+  const handleLowerHand = (p: PersonItem) => socket.emit('sfu-lower-hand', { socketId: p.id });
+  const handleLowerAllHands = () => socket.emit('sfu-lower-all-hands');
 
   const handleAskUnmute = (person: PersonItem) => socket.emit('sfu-request-unmute', { socketId: person.id });
   const handleMuteAll = () => {
@@ -1642,6 +1650,8 @@ export default function RoomPage() {
             onRemove={handleHostRemove}
             onMuteAll={handleMuteAll}
             onAskUnmuteAll={handleAskUnmuteAll}
+            onLowerHand={handleLowerHand}
+            onLowerAllHands={handleLowerAllHands}
           />
         )}
         {showActivities && (
