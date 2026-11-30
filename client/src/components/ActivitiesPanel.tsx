@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
   Alert, Avatar, Box, Button, Chip, FormControlLabel, IconButton, LinearProgress, Stack,
   Switch, Tab, Tabs, TextField, Tooltip, Typography,
@@ -231,17 +231,29 @@ export default function ActivitiesPanel(props: ActivitiesPanelProps) {
   const [draft, setDraft] = useState('');
   const [anonymous, setAnonymous] = useState(false);
   const [error, setError] = useState('');
+  const [asking, setAsking] = useState(false);
+  const askingRef = useRef(false);
   const { initialFocusRef, panelRef, onKeyDown } = usePanelDialog<HTMLHeadingElement>(onClose);
 
   const report = (p: Promise<string | null>) => { void p.then((err) => setError(err ?? '')); };
 
   async function submitQuestion(e: FormEvent) {
     e.preventDefault();
-    if (!draft.trim()) return;
-    const err = await props.ask(draft.trim(), anonymous);
-    if (err) { setError(err); return; }
-    setError('');
-    setDraft('');
+    // Synchronous guard: a second Enter before the re-render must not repost.
+    if (!draft.trim() || askingRef.current) return;
+    const submitted = draft;
+    askingRef.current = true;
+    setAsking(true);
+    try {
+      const err = await props.ask(submitted.trim(), anonymous);
+      if (err) { setError(err); return; }
+      setError('');
+      // Only clear the draft that was posted, not one typed while waiting.
+      setDraft((current) => (current === submitted ? '' : current));
+    } finally {
+      askingRef.current = false;
+      setAsking(false);
+    }
   }
 
   const newestFirst = [...polls].reverse();
@@ -328,7 +340,7 @@ export default function ActivitiesPanel(props: ActivitiesPanelProps) {
                   control={<Switch size="small" checked={anonymous} onChange={(e) => setAnonymous(e.target.checked)} />}
                   label={<Typography variant="body2">Ask anonymously</Typography>}
                 />
-                <Button type="submit" size="small" variant="contained" disabled={!draft.trim()}>Post</Button>
+                <Button type="submit" size="small" variant="contained" disabled={!draft.trim() || asking}>Post</Button>
               </Stack>
             </Box>
             {!questions.length && (

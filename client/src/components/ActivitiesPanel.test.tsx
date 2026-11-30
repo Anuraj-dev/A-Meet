@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PollDto, QuestionDto } from '@a-meet/contracts';
@@ -102,6 +102,39 @@ describe('ActivitiesPanel — Q&A', () => {
     fireEvent.change(screen.getByLabelText(/ask a question/i), { target: { value: 'Is this recorded?' } });
     fireEvent.click(screen.getByRole('button', { name: /^post$/i }));
     await waitFor(() => expect(props.ask).toHaveBeenCalledWith('Is this recorded?', false));
+  });
+
+  it('sends a question only once while the first post is pending', async () => {
+    let settle!: (err: string | null) => void;
+    const ask = vi.fn(() => new Promise<string | null>((resolve) => { settle = resolve; }));
+    renderPanel({ ask });
+    openQa();
+    const box = screen.getByLabelText(/ask a question/i);
+    fireEvent.change(box, { target: { value: 'Is this recorded?' } });
+
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: /^post$/i }));
+
+    expect(ask).toHaveBeenCalledTimes(1);
+    await act(async () => { settle(null); });
+    expect(box).toHaveValue('');
+  });
+
+  it('keeps a new draft typed while the previous question was being posted', async () => {
+    let settle!: (err: string | null) => void;
+    const ask = vi.fn(() => new Promise<string | null>((resolve) => { settle = resolve; }));
+    renderPanel({ ask });
+    openQa();
+    const box = screen.getByLabelText(/ask a question/i);
+    fireEvent.change(box, { target: { value: 'First question' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+
+    fireEvent.change(box, { target: { value: 'Second question' } });
+    await act(async () => { settle(null); });
+
+    expect(box).toHaveValue('Second question');
+    expect(ask).toHaveBeenCalledWith('First question', false);
   });
 
   it('upvotes a question', () => {
