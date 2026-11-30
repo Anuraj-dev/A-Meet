@@ -86,6 +86,50 @@ describe('opening breakout rooms', () => {
   });
 });
 
+describe('opening breakout rooms safely', () => {
+  it('two opens racing create only one session', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    vi.mocked(createUniqueRoom).mockImplementation(async (fields) => {
+      await gate;
+      return { roomId: `brk-room-${String(++created).padStart(3, '0')}`, ...fields };
+    });
+
+    const first = call(hostSock, 'breakout-open', { count: 2 });
+    const second = await call(hostSock, 'breakout-open', { count: 2 });
+    release();
+
+    expect(second.error).toMatch(/already/i);
+    expect((await first).ok).toBe(true);
+    expect(createUniqueRoom).toHaveBeenCalledTimes(2);
+    expect(getBreakouts(MAIN).rooms).toHaveLength(2);
+  });
+
+  it('a failed open ends the rooms it created and can be retried', async () => {
+    vi.mocked(createUniqueRoom)
+      .mockImplementationOnce(async (fields) => ({ roomId: 'brk-room-aaa', ...fields }))
+      .mockImplementationOnce(async () => null);
+
+    expect((await call(hostSock, 'breakout-open', { count: 2 })).error).toMatch(/could not/i);
+    expect(Room.updateMany).toHaveBeenCalledWith({ roomId: { $in: ['brk-room-aaa'] } }, { $set: { active: false } });
+    expect(getBreakouts(MAIN)).toBeNull();
+
+    expect((await call(hostSock, 'breakout-open', { count: 1 })).ok).toBe(true);
+  });
+
+  it('a 200-character meeting title still yields valid child titles', async () => {
+    const title = 'T'.repeat(200);
+    vi.mocked(Room.findOne).mockImplementation(({ roomId }) => ({
+      select: () => ({ lean: async () => ({ roomId, admin: 'u-host', title, parentRoomId: roomId === MAIN ? null : MAIN }) }),
+    }));
+    expect((await call(hostSock, 'breakout-open', { count: 2 })).ok).toBe(true);
+    for (const [fields] of vi.mocked(createUniqueRoom).mock.calls) {
+      expect(fields.title.length).toBeLessThanOrEqual(200);
+      expect(fields.title).toMatch(/ · Room \d$/);
+    }
+  });
+});
+
 describe('running breakout rooms', () => {
   it('broadcasts a message to the main room and every breakout', async () => {
     const { state } = await call(hostSock, 'breakout-open', { count: 2 });

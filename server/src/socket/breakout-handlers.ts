@@ -8,6 +8,7 @@ import { getRoomSockets, getRoomUsers, getUserRoom } from './room-manager.js';
 import { socketRateLimiter } from './rate-limit.js';
 import {
   assignParticipants, closeBreakouts, getBreakoutForChild, getBreakouts, openBreakouts,
+  releaseBreakouts, reserveBreakouts,
 } from '../rooms/breakout-manager.js';
 
 // Breakout rooms. The host opens N child meetings from the main one; each
@@ -16,6 +17,17 @@ import {
 
 type IoLike = Pick<Server, 'to'>;
 type Ack = (response: unknown) => void;
+/** Room.title's schema maxlength. */
+const TITLE_MAX = 200;
+
+/** "<meeting> · Room N", shortening the meeting's name so it fits the title limit. */
+function childTitle(label: string, n: number) {
+  const suffix = ` · Room ${n}`;
+  const room = TITLE_MAX - suffix.length;
+  const head = label.length > room ? `${label.slice(0, room - 1).trimEnd()}…` : label;
+  return `${head}${suffix}`;
+}
+
 interface RoomDoc { roomId: string; title?: string; parentRoomId?: string | null }
 
 async function loadRoom(roomId: string): Promise<RoomDoc | null> {
@@ -93,19 +105,30 @@ export function registerBreakoutHandlers(io: IoLike, socket: Socket) {
     if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > BREAKOUT_LIMITS.maxRooms) {
       return ack({ error: `Choose between 1 and ${BREAKOUT_LIMITS.maxRooms} rooms` });
     }
-    if (getBreakouts(parentRoomId)) return ack({ error: 'Breakout rooms are already open' });
-    const parent = await loadRoom(parentRoomId);
-    if (parent?.parentRoomId) return ack({ error: 'Breakout rooms can only be opened from the main meeting' });
-
     const n = count as number;
-    const label = parent?.title?.trim() || 'Meeting';
+    // Reserve before the first await: concurrent opens must not both get here.
+    if (!reserveBreakouts(parentRoomId)) return ack({ error: 'Breakout rooms are already open' });
     const rooms: Array<{ roomId: string; name: string }> = [];
-    for (let i = 0; i < n; i += 1) {
-      const doc = await createUniqueRoom({
-        host: socket.user.id, admin: socket.user.id, title: `${label} · Room ${i + 1}`, parentRoomId,
-      });
-      if (!doc) return ack({ error: 'Could not create breakout rooms' });
-      rooms.push({ roomId: doc.roomId as string, name: `Room ${i + 1}` });
+    let opened = false;
+    try {
+      const parent = await loadRoom(parentRoomId);
+      if (parent?.parentRoomId) return ack({ error: 'Breakout rooms can only be opened from the main meeting' });
+
+      const label = parent?.title?.trim() || 'Meeting';
+      for (let i = 0; i < n; i += 1) {
+        const doc = await createUniqueRoom({
+          host: socket.user.id, admin: socket.user.id, title: childTitle(label, i + 1), parentRoomId,
+        });
+        if (!doc) return ack({ error: 'Could not create breakout rooms' });
+        rooms.push({ roomId: doc.roomId as string, name: `Room ${i + 1}` });
+      }
+      opened = true;
+    } finally {
+      releaseBreakouts(parentRoomId);
+      // A partial open leaves no orphaned live child meetings behind.
+      if (!opened && rooms.length) {
+        await Room.updateMany({ roomId: { $in: rooms.map((r) => r.roomId) } }, { $set: { active: false } });
+      }
     }
 
     // Everyone in the main meeting except the admin running it.

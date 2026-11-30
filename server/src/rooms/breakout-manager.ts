@@ -13,6 +13,22 @@ export interface BreakoutSession {
 
 const sessions = new Map<string, BreakoutSession>();
 const childToParent = new Map<string, string>();
+const opening = new Set<string>();
+
+/**
+ * Claim the right to open breakouts for a parent, synchronously, before any
+ * await — so two concurrent opens can't both create a session. False when a
+ * session is open or another open is already in flight.
+ */
+export function reserveBreakouts(parentRoomId: string): boolean {
+  if (sessions.has(parentRoomId) || opening.has(parentRoomId)) return false;
+  opening.add(parentRoomId);
+  return true;
+}
+
+export function releaseBreakouts(parentRoomId: string) {
+  opening.delete(parentRoomId);
+}
 
 /** Shuffle then deal people into `count` rooms; manual picks (userId → index) win. */
 export function assignParticipants(
@@ -65,5 +81,6 @@ export function closeBreakouts(parentRoomId: string): string[] {
 }
 
 export function clearBreakouts(parentRoomId: string) {
+  opening.delete(parentRoomId);
   closeBreakouts(parentRoomId);
 }
