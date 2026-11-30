@@ -12,6 +12,7 @@ function makeSocket() {
     off: vi.fn((e: string, fn: any) => { handlers[e] = (handlers[e] || []).filter((h) => h !== fn); }),
     timeout: vi.fn(() => ({ emit: (_e: string, _p: any, cb: any) => { acks.push(cb); } })),
     broadcast(s: MeetingSummaryDto) { (handlers['transcript-summary'] || []).forEach((fn) => fn(s)); },
+    reconnect() { (handlers['connect'] || []).forEach((fn) => fn(undefined)); },
     acks,
   };
   return socket;
@@ -75,5 +76,19 @@ describe('useMeetingNotes', () => {
     act(() => socket.acks[0](null, { error: 'Nothing to summarize yet' }));
     expect(result.current.summaryError).toBe('Nothing to summarize yet');
     expect(result.current.summarizing).toBe(false);
+  });
+
+  it('after a reconnect, notes from the restarted server replace the old ones even with a lower revision', () => {
+    const socket = makeSocket();
+    const { result } = renderHook(() => useMeetingNotes(socket, 'room'));
+    act(() => socket.broadcast(notes(40)));
+    act(() => socket.reconnect());
+    // Still shows the notes it had until new ones arrive.
+    expect(result.current.summary?.summary).toBe('rev 40');
+    act(() => socket.broadcast(notes(8)));
+    expect(result.current.summary?.summary).toBe('rev 8');
+    // Ordering applies again within the new server session.
+    act(() => socket.broadcast(notes(5)));
+    expect(result.current.summary?.summary).toBe('rev 8');
   });
 });

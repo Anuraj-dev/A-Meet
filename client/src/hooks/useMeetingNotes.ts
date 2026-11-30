@@ -16,22 +16,29 @@ export function newerNotes(current: MeetingSummaryDto | null, incoming: MeetingS
  * transcript revision wins. Notes belong to the room they were made in.
  */
 export function useMeetingNotes(socket: AppSocket, roomId: string) {
-  const [stored, setStored] = useState<{ roomId: string; summary: MeetingSummaryDto } | null>(null);
+  // `stale`: the socket reconnected, possibly to a restarted server whose
+  // transcript revisions start over, so the next notes win regardless.
+  const [stored, setStored] = useState<{ roomId: string; summary: MeetingSummaryDto; stale?: boolean } | null>(null);
   const [summarizing, setSummarizing] = useState(false);
   const [summaryError, setSummaryError] = useState('');
 
   const apply = useCallback((forRoom: string, incoming: MeetingSummaryDto) => {
     setStored((prev) => {
       const current = prev?.roomId === forRoom ? prev.summary : null;
-      const next = newerNotes(current, incoming);
+      const next = prev?.roomId === forRoom && prev.stale ? incoming : newerNotes(current, incoming);
       return next === current ? prev : { roomId: forRoom, summary: next };
     });
   }, []);
 
   useEffect(() => {
     const onSummary = (s: MeetingSummaryDto) => apply(roomId, s);
+    const onConnect = () => setStored((prev) => (prev ? { ...prev, stale: true } : prev));
     socket.on('transcript-summary', onSummary);
-    return () => { socket.off('transcript-summary', onSummary); };
+    socket.on('connect', onConnect);
+    return () => {
+      socket.off('transcript-summary', onSummary);
+      socket.off('connect', onConnect);
+    };
   }, [socket, roomId, apply]);
 
   const requestSummary = useCallback(() => {
